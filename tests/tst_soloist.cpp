@@ -34,6 +34,7 @@
 #include <QWebSocket>
 #include <QWebSocketServer>
 
+#include <cstdio>
 #include <memory>
 
 using namespace swiftify;
@@ -199,36 +200,12 @@ private slots:
     {
         m_dir = std::make_unique<QTemporaryDir>();
         QVERIFY(m_dir->isValid());
-        // stands in for the soloist binary: writes the port the fake listens
-        // on where soloist would, and waits to be stopped
-#ifdef Q_OS_WIN
-        m_program = m_dir->filePath(QStringLiteral("soloist.cmd"));
-        QFile script(m_program);
-        QVERIFY(script.open(QIODevice::WriteOnly));
-        script.write("@echo off\r\n"
-                     ":loop\r\n"
-                     "if \"%~1\"==\"\" goto done\r\n"
-                     "if \"%~1\"==\"--data-dir\" (\r\n"
-                     "  set \"d=%~2\"\r\n"
-                     "  shift\r\n"
-                     ")\r\n"
-                     "shift\r\n"
-                     "goto loop\r\n"
-                     ":done\r\n"
-                     "<nul set /p=\"%FAKE_SOLOIST_PORT%\" > \"%d%\\ws.port\"\r\n"
-                     "ping -n 600 127.0.0.1 >nul\r\n");
-        script.close();
-#else
-        m_program = m_dir->filePath(QStringLiteral("soloist"));
-        QFile script(m_program);
-        QVERIFY(script.open(QIODevice::WriteOnly));
-        script.write("#!/bin/sh\n"
-                     "while [ $# -gt 0 ]; do case \"$1\" in --data-dir) d=\"$2\"; shift;; esac; shift; done\n"
-                     "printf %s \"$FAKE_SOLOIST_PORT\" > \"$d/ws.port\"\n"
-                     "exec sleep 600\n");
-        script.close();
-        script.setPermissions(script.permissions() | QFile::ExeOwner);
-#endif
+        m_program = QCoreApplication::applicationFilePath();
+        qunsetenv("SOLOIST_API_KEY");
+        qunsetenv("SWIFTIFY_SOLOIST");
+        qunsetenv("FAKE_SOLOIST_EXPIRED");
+        qunsetenv("FAKE_SOLOIST_LEGACY");
+        qunsetenv("FAKE_SOLOIST_SETUP_FAIL");
         m_soloist = std::make_unique<FakeSoloist>();
         qputenv("FAKE_SOLOIST_PORT", QByteArray::number(m_soloist->port()));
         // no sink in the real sound server for a test
@@ -245,6 +222,7 @@ private slots:
         m_fallback.reset();
         m_soloist.reset();
         m_dir.reset();
+        qunsetenv("FAKE_SOLOIST_PORT");
     }
 
     void librespotPlaysByDefaultWithoutStartingSoloist()
@@ -325,6 +303,8 @@ private slots:
         m_core = std::make_unique<SoloistCore>(m_fallback.get(),
             SoloistConfig{m_program, QStringLiteral("key"), m_dir->filePath(QStringLiteral("data"))});
         m_core->setPreferSoloist(true);
+        qputenv("SWIFTIFY_SOLOIST", m_program.toUtf8());
+        qputenv("SOLOIST_API_KEY", "key");
         m_core->reloadConfiguration();
         m_core->reset();
         QVERIFY(m_core->usingSoloist());
@@ -373,6 +353,56 @@ private slots:
         call->fail(QString::fromLatin1(SWIFTIFY_CORE_AUDIO_KEY_REFUSED));
         QCoro::waitFor(task);
         QVERIFY(m_soloist->commandNames().contains(QStringLiteral("play")));
+    }
+
+    void newCliReadsTheKeyFromStdin()
+    {
+        QCoro::waitFor(m_core->playTrack(QStringLiteral("spotify:track:a")));
+        QFile result(m_dir->filePath(QStringLiteral("data/key-source")));
+        QVERIFY(result.open(QIODevice::ReadOnly));
+        QCOMPARE(result.readAll(), QByteArray("stdin"));
+    }
+
+    void oldCliStillUsesItsKeyOption()
+    {
+        qputenv("FAKE_SOLOIST_LEGACY", "1");
+        QCoro::waitFor(m_core->playTrack(QStringLiteral("spotify:track:a")));
+        QFile result(m_dir->filePath(QStringLiteral("data/key-source")));
+        QVERIFY(result.open(QIODevice::ReadOnly));
+        QCOMPARE(result.readAll(), QByteArray("option"));
+    }
+
+    void anEnvironmentKeyDoesNotReplaceTheStoredKey()
+    {
+        qputenv("SOLOIST_API_KEY", "key");
+        QCoro::waitFor(m_core->playTrack(QStringLiteral("spotify:track:a")));
+        QVERIFY(!QFile::exists(m_dir->filePath(QStringLiteral("data/configured"))));
+        QCOMPARE(m_soloist->connections, 1);
+    }
+
+    void expiryOnlyRequestsAnUpdateWhenItCanTakeEffect_data()
+    {
+        QTest::addColumn<bool>("pinned");
+        QTest::newRow("managed") << false;
+        QTest::newRow("explicit path") << true;
+    }
+
+    void expiryOnlyRequestsAnUpdateWhenItCanTakeEffect()
+    {
+        QFETCH(bool, pinned);
+        if (pinned) qputenv("SWIFTIFY_SOLOIST", m_program.toUtf8());
+        qputenv("FAKE_SOLOIST_EXPIRED", "1");
+        QSignalSpy expired(m_core.get(), &SoloistCore::buildExpired);
+        QVERIFY_EXCEPTION_THROWN(QCoro::waitFor(m_core->playTrack(QStringLiteral("spotify:track:a"))), SpotifyError);
+        QCOMPARE(expired.count(), pinned ? 0 : 1);
+        QCOMPARE(m_soloist->connections, 0);
+    }
+
+    void failedSetupDoesNotRetryWithTheKeyOnTheCommandLine()
+    {
+        qputenv("FAKE_SOLOIST_SETUP_FAIL", "1");
+        QVERIFY_EXCEPTION_THROWN(QCoro::waitFor(m_core->playTrack(QStringLiteral("spotify:track:a"))), SpotifyError);
+        QCOMPARE(m_soloist->connections, 0);
     }
 
     void playsASongThroughSoloist()
@@ -572,6 +602,51 @@ private slots:
         QVERIFY(m_core->takeEndOfTrack());
     }
 
+    void unrelatedEventsDoNotConfirmAReplay()
+    {
+        const QString uri = QStringLiteral("spotify:track:a");
+        QCoro::waitFor(m_core->playTrack(uri));
+        m_soloist->answerPlay = false;
+        auto replay = m_core->playTrack(uri);
+        QTRY_COMPARE(m_soloist->commandNames().count(QStringLiteral("play")), 2);
+        m_soloist->send({{QStringLiteral("type"), QStringLiteral("command_result")},
+                         {QStringLiteral("command"), QStringLiteral("play")}});
+        m_soloist->send({{QStringLiteral("type"), QStringLiteral("volume_changed")}, {QStringLiteral("volume"), 44}});
+        QTRY_COMPARE(m_core->volume(), 0.44f);
+        QVERIFY(!replay.isReady());
+        m_soloist->sendPosition(0);
+        QCoro::waitFor(replay);
+    }
+
+    void logoutInterruptsALoad()
+    {
+        m_soloist->answerPlay = false;
+        auto task = m_core->playTrack(QStringLiteral("spotify:track:a"));
+        QTRY_VERIFY(m_soloist->commandNames().contains(QStringLiteral("play")));
+        m_soloist->send({{QStringLiteral("type"), QStringLiteral("auth_state")}, {QStringLiteral("logged_in"), false}});
+        QTRY_VERIFY_WITH_TIMEOUT(task.isReady(), 1000);
+        try {
+            QCoro::waitFor(task);
+            QFAIL("played after logout");
+        } catch (const SpotifyError &error) {
+            QCOMPARE(error.kind(), SpotifyError::Kind::Session);
+        }
+        QVERIFY_EXCEPTION_THROWN(m_core->play(), SpotifyError);
+    }
+
+    void stopCancelsPendingPlaybackAndClearsTheClock()
+    {
+        QCoro::waitFor(m_core->playTrack(QStringLiteral("spotify:track:a")));
+        m_soloist->answerPlay = false;
+        auto task = m_core->playTrack(QStringLiteral("spotify:track:b"));
+        QTRY_COMPARE(m_soloist->commandNames().count(QStringLiteral("play")), 2);
+        m_core->stopDaemon();
+        QTRY_VERIFY_WITH_TIMEOUT(task.isReady(), 1000);
+        QVERIFY_EXCEPTION_THROWN(QCoro::waitFor(task), Cancelled);
+        QCOMPARE(m_core->playbackPositionMs(), 0u);
+        QCOMPARE(m_core->playbackDurationMs(), 0u);
+    }
+
     void aNewerPlaySupersedesAnOlderOne()
     {
         m_soloist->answerPlay = false;
@@ -603,8 +678,6 @@ private slots:
     {
         qputenv("SWIFTIFY_SOLOIST", m_program.toUtf8());
         qputenv("SOLOIST_API_KEY", "test-api-key");
-        // there is no librespot fallback anymore: the config is always there,
-        // and an unset program or key is explained when something plays
         const auto detected = SoloistCore::configured();
         QCOMPARE(detected.program, m_program);
         QCOMPARE(detected.apiKey, QStringLiteral("test-api-key"));
@@ -630,18 +703,54 @@ private slots:
 
     void apiKeyIsWrittenAndReadBack()
     {
-        QStandardPaths::setTestModeEnabled(true);
+        const QString path = m_dir->filePath(QStringLiteral("config/soloist/api-key"));
         qunsetenv("SOLOIST_API_KEY");
         QString error;
-        QVERIFY2(soloist::writeApiKey(QStringLiteral(" secret-key \n"), &error), qPrintable(error));
-        QCOMPARE(soloist::readApiKey(), QStringLiteral("secret-key"));
+        QVERIFY2(soloist::writeApiKey(QStringLiteral(" secret-key \n"), &error, path), qPrintable(error));
+        QCOMPARE(soloist::readApiKey(path), QStringLiteral("secret-key"));
 #ifndef Q_OS_WIN
         const auto others = QFileDevice::ReadGroup | QFileDevice::WriteGroup | QFileDevice::ExeGroup
             | QFileDevice::ReadOther | QFileDevice::WriteOther | QFileDevice::ExeOther;
-        QVERIFY(!(QFile::permissions(soloist::apiKeyPath()) & others));
+        QVERIFY(!(QFile::permissions(path) & others));
 #endif
-        QFile::remove(soloist::apiKeyPath());
-        QStandardPaths::setTestModeEnabled(false);
+    }
+
+    void replaceOnlyWithACompleteBuild()
+    {
+        const QString binary = m_dir->filePath(QStringLiteral("old"));
+        const QString candidate = m_dir->filePath(QStringLiteral("new"));
+        QFile old(binary);
+        QVERIFY(old.open(QIODevice::WriteOnly));
+        old.write("working");
+        old.close();
+        QVERIFY(!soloist::replaceProgram(candidate, binary));
+        QFile next(candidate);
+        QVERIFY(next.open(QIODevice::WriteOnly));
+        next.close();
+        QVERIFY(!soloist::replaceProgram(candidate, binary));
+        QVERIFY(old.open(QIODevice::ReadOnly));
+        QCOMPARE(old.readAll(), QByteArray("working"));
+        old.close();
+        const QByteArray bytes(600000, 'x');
+        QVERIFY(next.open(QIODevice::WriteOnly));
+        QCOMPARE(next.write(bytes), bytes.size());
+        next.close();
+        QVERIFY(soloist::replaceProgram(candidate, binary));
+        QVERIFY(old.open(QIODevice::ReadOnly));
+        QCOMPARE(old.readAll(), bytes);
+    }
+
+    void refreshUsesTheBuildDateForLateDownloads()
+    {
+        const auto buildDate = QDateTime::fromSecsSinceEpoch(1797012125);
+        soloist::InstallMetadata metadata;
+        metadata.valid = true;
+        metadata.installedAt = buildDate.addDays(70);
+        metadata.version = QStringLiteral("soloist 2.0.0.24 build 1797012125 (20261211) (g9ed23c064a) (windows/x86_64)");
+        QVERIFY(!soloist::needsRefresh(metadata, buildDate.addDays(79)));
+        QVERIFY(soloist::needsRefresh(metadata, buildDate.addDays(80)));
+        metadata.version = QStringLiteral("legacy build");
+        QVERIFY(!soloist::needsRefresh(metadata, buildDate.addDays(80)));
     }
 
     void refreshIsDueBeforeTheBuildExpires()
@@ -695,5 +804,41 @@ private:
     std::unique_ptr<SoloistCore> m_core;
 };
 
-QTEST_GUILESS_MAIN(TestSoloist)
+// Run the test binary itself as the CLI so Windows and Unix exercise the
+// same startup, stdin and shutdown paths without a shell or helper utilities.
+int main(int argc, char **argv)
+{
+    QCoreApplication app(argc, argv);
+    QStandardPaths::setTestModeEnabled(true);
+    const QByteArray port = qgetenv("FAKE_SOLOIST_PORT");
+    if (port.isEmpty()) {
+        TestSoloist test;
+        return QTest::qExec(&test, argc, argv);
+    }
+    const QStringList args = app.arguments();
+    if (args.value(1) == QStringLiteral("--help")) {
+        if (qEnvironmentVariableIsSet("FAKE_SOLOIST_EXPIRED")) return 10;
+        puts(qEnvironmentVariableIsSet("FAKE_SOLOIST_LEGACY") ? "--pipewire-device" : "setup-api-key --audio-device");
+        return 0;
+    }
+    const QString dir = args.value(args.indexOf(QStringLiteral("--data-dir")) + 1);
+    if (args.value(1) == QStringLiteral("setup-api-key")) {
+        if (qEnvironmentVariableIsSet("FAKE_SOLOIST_SETUP_FAIL")) return 1;
+        QFile input;
+        if (!input.open(stdin, QIODevice::ReadOnly) || input.readLine().trimmed() != "key") return 2;
+        QFile marker(dir + QStringLiteral("/configured"));
+        return marker.open(QIODevice::WriteOnly) ? 0 : 3;
+    }
+    const bool option = args.contains(QStringLiteral("--api-key"));
+    if (!option && (!QFile::exists(dir + QStringLiteral("/configured")) || args.contains(QStringLiteral("key")))) return 4;
+    QFile result(dir + QStringLiteral("/key-source"));
+    if (!result.open(QIODevice::WriteOnly)) return 5;
+    result.write(option ? "option" : "stdin");
+    result.close();
+    QFile file(dir + QStringLiteral("/ws.port"));
+    if (!file.open(QIODevice::WriteOnly)) return 6;
+    file.write(port);
+    file.close();
+    return app.exec();
+}
 #include "tst_soloist.moc"

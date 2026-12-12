@@ -50,6 +50,7 @@ public:
     /// records `processId`'s audio from now on, in place of any recorded before
     void start(quint32 processId);
     void stop();
+    bool active() const { return m_active.load(); }
 
 private:
     void record(quint32 processId);
@@ -57,6 +58,7 @@ private:
     Sink m_sink;
     std::thread m_thread;
     std::atomic<bool> m_stopping = false;
+    std::atomic<bool> m_active = false;
     /// set to wake the recording thread when it is to stop
     void *m_wake = nullptr;
 };

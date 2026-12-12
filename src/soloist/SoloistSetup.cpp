@@ -8,6 +8,7 @@
 #include <QCoreApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <QSysInfo>
@@ -40,25 +41,43 @@ QString installedProgram()
     return installDirectory() + QLatin1Char('/') + executableName();
 }
 
+bool replaceProgram(const QString &source, const QString &destination)
+{
+    QFile input(source);
+    QSaveFile output(destination);
+    if (!input.open(QIODevice::ReadOnly) || input.size() <= 0 || !output.open(QIODevice::WriteOnly)) return false;
+    QByteArray buffer(256 * 1024, Qt::Uninitialized);
+    while (!input.atEnd()) {
+        const qint64 count = input.read(buffer.data(), buffer.size());
+        if (count <= 0 || output.write(buffer.constData(), count) != count) return false;
+    }
+    if (output.size() != input.size()) return false;
+#ifndef Q_OS_WIN
+    if (!output.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner
+                               | QFileDevice::ReadGroup | QFileDevice::ExeGroup
+                               | QFileDevice::ReadOther | QFileDevice::ExeOther)) return false;
+#endif
+    return output.commit();
+}
+
 QString apiKeyPath()
 {
     return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)
         + QStringLiteral("/soloist/api-key");
 }
 
-QString readApiKey()
+QString readApiKey(const QString &preferredPath)
 {
     const QString environment = qEnvironmentVariable("SOLOIST_API_KEY").trimmed();
     if (!environment.isEmpty()) {
         return environment;
     }
-    const QString configDir = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
     const QString dotConfig = QDir::homePath() + QStringLiteral("/.config");
     const QStringList candidates{
-        configDir + QStringLiteral("/soloist/api-key"),
+        preferredPath,
         dotConfig + QStringLiteral("/soloist/api-key"),
 #ifdef Q_OS_WIN
-        configDir + QStringLiteral("/soloist/api-key.txt"),
+        preferredPath + QStringLiteral(".txt"),
         dotConfig + QStringLiteral("/soloist/api-key.txt"),
 #endif
     };
@@ -74,9 +93,8 @@ QString readApiKey()
     return {};
 }
 
-bool writeApiKey(const QString &key, QString *error)
+bool writeApiKey(const QString &key, QString *error, const QString &path)
 {
-    const QString path = apiKeyPath();
     if (!QDir().mkpath(QFileInfo(path).absolutePath())) {
         if (error) {
             *error = QStringLiteral("Could not create %1").arg(QFileInfo(path).absolutePath());
@@ -90,17 +108,19 @@ bool writeApiKey(const QString &key, QString *error)
         }
         return false;
     }
-    file.write(key.trimmed().toUtf8() + '\n');
-    if (!file.commit()) {
+#ifndef Q_OS_WIN
+    if (!file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner)) {
+        if (error) *error = file.errorString();
+        return false;
+    }
+#endif
+    const QByteArray contents = key.trimmed().toUtf8() + '\n';
+    if (file.write(contents) != contents.size() || !file.commit()) {
         if (error) {
             *error = file.errorString();
         }
         return false;
     }
-#ifndef Q_OS_WIN
-    // the key is a secret of the person's own, like a password
-    QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
-#endif
     return true;
 }
 
@@ -126,15 +146,11 @@ QString findProgram()
     if (!fromEnvironment.isEmpty()) {
         return fromEnvironment;
     }
-    const QString onPath = QStandardPaths::findExecutable(executableName());
-    if (!onPath.isEmpty()) {
-        return onPath;
-    }
     // the app's own download comes first: it is the build swiftify updates
     const QString own = installedProgram();
-    if (QFile::exists(own)) {
-        return own;
-    }
+    if (QFileInfo(own).isExecutable()) return own;
+    const QString onPath = QStandardPaths::findExecutable(executableName());
+    if (!onPath.isEmpty()) return onPath;
     return QStandardPaths::findExecutable(executableName(), programSearchPaths());
 }
 
@@ -223,7 +239,13 @@ void writeMetadata(const InstallMetadata &metadata)
 
 bool needsRefresh(const InstallMetadata &metadata, const QDateTime &now)
 {
-    return metadata.valid && metadata.installedAt.daysTo(now) >= 80;
+    if (!metadata.valid) return false;
+    // --version reports "soloist 2.0.0.24 build 1797012125 (20261211) ...".
+    static const QRegularExpression timestamp(QStringLiteral(R"(\bbuild\s+(\d{10})\b)"));
+    const auto match = timestamp.match(metadata.version);
+    const auto built = match.hasMatch() ? QDateTime::fromSecsSinceEpoch(match.captured(1).toLongLong()) : QDateTime();
+    const auto start = built.isValid() && built <= metadata.installedAt ? built : metadata.installedAt;
+    return start.daysTo(now) >= 80;
 }
 
 } // namespace swiftify::soloist

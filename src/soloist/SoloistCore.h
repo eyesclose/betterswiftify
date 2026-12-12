@@ -129,11 +129,14 @@ private:
     enum class Status { Idle, Playing, Paused, Buffering };
 
     void startDaemon();
+    void launchDaemon(bool keyStored);
+    void reportExpiredBuild();
     void connectSocket();
     /// looks for soloist's port until the socket opens or time runs out
     void watchForSocket(bool restartClock);
     void handleMessage(const QString &text);
     void applyPlaybackState(const QJsonObject &state);
+    void applyVolume(const QJsonValue &value);
     void applyItem(const QJsonObject &item);
     void applyPosition(const QJsonObject &position);
     void send(const QString &command, QJsonObject fields = {});
@@ -177,6 +180,9 @@ private:
 #endif
     /// soloist plays into m_route's sink
     bool m_routed = false;
+    QProcess m_prepare;
+    QTimer m_prepareTimeout;
+    bool m_audioDeviceOption = false;
     QProcess m_process;
     QWebSocket m_socket;
     QTimer m_portWatch;
@@ -198,8 +204,8 @@ private:
     QString m_repeat;
     QString m_lastError;
     QString m_failure;
-    /// bumped by every message, so a wait can tell old state from new
-    quint64 m_messages = 0;
+    /// A repeat of the current URI can restart without another track_changed.
+    quint64 m_positionRevision = 0;
     /// advances only when Soloist identifies a track, not on clock/status updates
     quint64 m_itemRevision = 0;
 

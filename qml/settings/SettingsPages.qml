@@ -18,6 +18,7 @@
 
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Controls.Basic as Controls
 import Swiftify
 
 // the settings themselves (SwiftifySettingsView), one page per rail
@@ -713,18 +714,28 @@ Item {
                     value: Soloist.apiKeyConfigured ? qsTr("saved") : qsTr("missing")
                     good: Soloist.apiKeyConfigured
                 }
-                OutlinedTextField {
+                Controls.TextField {
                     id: soloistKey
+                    objectName: "soloistKey"
                     x: 8
                     width: Math.min(460, parent.width - 16)
-                    placeholder: qsTr("Soloist API key")
-                    onAccepted: Soloist.saveApiKey(text)
-                    Connections {
-                        target: soloistKey.inputItem
-                        function onActiveFocusChanged() {
-                            if (!soloistKey.inputItem.activeFocus && soloistKey.text.trim().length > 0)
-                                Soloist.saveApiKey(soloistKey.text)
-                        }
+                    placeholderText: qsTr("Soloist API key")
+                    echoMode: TextInput.Password
+                    passwordMaskDelay: 0
+                    inputMethodHints: Qt.ImhHiddenText | Qt.ImhSensitiveData | Qt.ImhNoPredictiveText
+                    font.family: Appearance.fontFamily
+                    font.pixelSize: Appearance.fontSize.small
+                    color: Appearance.colors.onSurface
+                    placeholderTextColor: Appearance.colors.onSurfaceVariant
+                    padding: 14
+                    background: Rectangle {
+                        color: "transparent"
+                        radius: Appearance.rounding.verySmall
+                        border.width: soloistKey.activeFocus ? 2 : 1
+                        border.color: soloistKey.activeFocus ? Appearance.colors.primary : Appearance.colors.outline
+                    }
+                    onEditingFinished: {
+                        if (text.trim().length > 0 && Soloist.saveApiKey(text)) clear()
                     }
                 }
                 Flow {

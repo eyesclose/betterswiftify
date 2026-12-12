@@ -5,6 +5,7 @@
 #include <QProcess>
 #include <QTemporaryDir>
 #include <QTemporaryFile>
+#include <QTimer>
 #include <QtQml/qqmlregistration.h>
 
 #include <memory>
@@ -65,6 +66,7 @@ signals:
     void activeChanged();
     /// a binary or a key changed, so the playback core re-reads its config
     void configurationChanged();
+    void aboutToReplace();
 
 private:
     void setBusy(bool busy);
@@ -73,7 +75,6 @@ private:
     void fail(const QString &message);
     void extract();
     void installBinary();
-    void verify(const QString &program);
     void finish(const QString &version);
 
     QNetworkAccessManager m_network;
@@ -81,6 +82,7 @@ private:
     QTemporaryFile m_archive;
     std::unique_ptr<QTemporaryDir> m_extractDir;
     QProcess m_process;
+    QTimer m_processTimeout;
 
     bool m_supported = false;
     QString m_programPath;

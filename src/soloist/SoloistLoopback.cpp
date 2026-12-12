@@ -226,6 +226,7 @@ void SoloistLoopback::record(quint32 processId)
             }
             return fail("the loopback would not record", result);
         }
+        m_active = true;
         qCInfo(lcSoloist) << "Soloist is heard by the visualizers through a process loopback";
     }();
 
@@ -269,6 +270,7 @@ void SoloistLoopback::record(quint32 processId)
                 capture->ReleaseBuffer(frames);
             }
         }
+        m_active = false;
         client->Stop();
     }
     ::CloseHandle(ready);

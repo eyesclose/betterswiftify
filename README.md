@@ -17,7 +17,7 @@ material 3 expressive · qt quick · rust core · no electron
 [![qt quick](https://img.shields.io/badge/Qt_Quick-6.10+-41cd52?style=flat-square&logo=qt&logoColor=white&labelColor=1d1b20)](https://www.qt.io)
 [![rust core](https://img.shields.io/badge/core-rust-dea584?style=flat-square&logo=rust&logoColor=white&labelColor=1d1b20)](spotify-core)
 [![platforms](https://img.shields.io/badge/macos_%C2%B7_windows_%C2%B7_linux-6750a4?style=flat-square&labelColor=1d1b20)](#install)
-[![ui](https://img.shields.io/badge/ui-english_%C2%B7_%D1%80%D1%83%D1%81%D1%81%D0%BA%D0%B8%D0%B9-6750a4?style=flat-square&labelColor=1d1b20)](#whats-different)
+[![ui](https://img.shields.io/badge/ui-english_%C2%B7_deutsch_%C2%B7_%D1%80%D1%83%D1%81%D1%81%D0%BA%D0%B8%D0%B9-6750a4?style=flat-square&labelColor=1d1b20)](#whats-different)
 
 **[download](#install)** · **[first launch](#first-launch)** · **[good to know](#good-to-know)** · **[build from source](#build-from-source)** · **[upstream](https://github.com/swiftify-org/swiftify)**
 
@@ -78,7 +78,7 @@ pick the player in settings → audio quality. librespot hands over to spotify's
 </td>
     <td valign="top">
 
-### english and русский
+### english, deutsch and русский
 live language switching, translated dialogs and errors, dates and numbers in the chosen language.
 
 </td>
@@ -156,9 +156,11 @@ to set it up:
 
 pairing is saved. you do not need to repeat it on every launch or open spotify every time you use swiftify. each user needs their own soloist key; none is included with this app.
 
-soloist is downloaded directly from spotify, not bundled or redistributed. official builds exist for linux x86_64/arm, apple silicon macos and x86_64 windows. builds expire after 90 days; swiftify refreshes its managed download after 80 days and when an expired build exits.
+soloist is downloaded directly from spotify, not bundled or redistributed. official builds exist for linux x86_64/arm, apple silicon macos and x86_64 windows. builds expire after 90 days. swiftify checks the build date reported by `--version` and refreshes its managed copy after 80 days. for older versions without a build date it uses the installation date. the installer runs `--version` on the new download before stopping the old player and replacing its executable.
 
-manual installations also work: put the executable on your path, use `SWIFTIFY_SOLOIST` to point to it, or use [the shell installer](tools/install-soloist.sh) / [the powershell installer](tools/install-soloist.ps1). a key can also be supplied through `SOLOIST_API_KEY` or the `soloist/api-key` file in the system configuration directory.
+to select a specific installation, set `SWIFTIFY_SOLOIST` to its executable. otherwise swiftify looks for its managed copy first, then checks your path and the usual install locations. manual installs can also use [the shell installer](tools/install-soloist.sh) or [the powershell installer](tools/install-soloist.ps1).
+
+swiftify reads your saved key from `soloist/api-key` in the system configuration directory. when soloist supports `setup-api-key`, swiftify passes the saved key through standard input to soloist for storage in its data directory. older versions receive it through `--api-key`. setting `SOLOIST_API_KEY` overrides the saved key for that run and uses `--api-key`, which can be visible in the process list.
 
 ## good to know
 
@@ -194,7 +196,7 @@ soloist supports lossless playback up to **24-bit / 44.1 khz** with premium, acc
 
 the lossless information section appears when the soloist backend is selected. the 96/160/320 kbit/s setting controls librespot, not soloist.
 
-on macos and windows, soloist outputs directly to the system, outside the rust audio pipeline. rust-side equalizer, spectrum analysis, tempo and pitch processing do not apply to that output. linux with pipewire can route soloist through swiftify for the equalizer and visualizers; `SWIFTIFY_SOLOIST_ROUTE=off` disables that route. soloist playback also does not use swiftify's librespot crossfade.
+on macos and windows, soloist outputs directly to the system, outside the rust audio pipeline. rust-side equalizer, spectrum analysis, tempo and pitch processing do not apply to that output. on windows, soloist 2 follows the default output device and the visualizers use wasapi loopback for the soloist process. linux with pipewire can route soloist through swiftify for the equalizer and visualizers; `SWIFTIFY_SOLOIST_ROUTE=off` disables that route. soloist playback also does not use swiftify's librespot crossfade.
 
 </details>
 

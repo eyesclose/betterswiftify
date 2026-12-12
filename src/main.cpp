@@ -319,14 +319,6 @@ int main(int argc, char *argv[])
         return settings.playbackEngine() == QStringLiteral("soloist") && soloistInstaller.supported();
     };
     soloistCore.setPreferSoloist(wantsSoloist());
-    QObject::connect(&soloistInstaller, &SoloistInstaller::configurationChanged,
-                     &soloistCore, &SoloistCore::reloadConfiguration);
-    QObject::connect(&soloistInstaller, &SoloistInstaller::busyChanged, &soloistCore, [&] {
-        // a running soloist holds its executable, above all on windows
-        if (soloistInstaller.busy()) {
-            soloistCore.stopDaemon();
-        }
-    });
     QObject::connect(&soloistCore, &SoloistCore::buildExpired, &soloistInstaller,
                      &SoloistInstaller::install);
     if (soloistInstaller.updateRecommended()) {
@@ -350,6 +342,12 @@ int main(int argc, char *argv[])
     CachedCredentialStore credentials(&vault);
     SpotifySession session(&core, &credentials, &network, &errors);
     PlaybackController player(&core, &session, &settings, &errors);
+    QObject::connect(&soloistInstaller, &SoloistInstaller::aboutToReplace, &player, [&] {
+        if (soloistCore.usingSoloist()) player.engineSwitched();
+        soloistCore.stopDaemon();
+    });
+    QObject::connect(&soloistInstaller, &SoloistInstaller::configurationChanged,
+                     &soloistCore, &SoloistCore::reloadConfiguration);
     QObject::connect(&settings, &Settings::playbackEngineChanged, &soloistCore, [&] {
         // the song in the core is the old engine's, so pause it there first
         if (wantsSoloist() != soloistCore.usingSoloist()) {

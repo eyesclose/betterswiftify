@@ -98,11 +98,56 @@ SoloistCore::SoloistCore(PlaybackCore *fallback, SoloistConfig config, QObject *
     , m_liveBuffer(nullptr, &swiftify_live_buffer_free)
 {
     m_process.setProcessChannelMode(QProcess::MergedChannels);
+    m_prepare.setProcessChannelMode(QProcess::MergedChannels);
+    m_prepareTimeout.setSingleShot(true);
+    connect(&m_prepareTimeout, &QTimer::timeout, &m_prepare, &QProcess::kill);
+    connect(&m_prepare, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart) {
+            m_prepareTimeout.stop();
+            m_failure = QStringLiteral("Soloist could not start: %1").arg(m_prepare.errorString());
+            emit stateChanged();
+        }
+    });
+    connect(&m_prepare, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
+        m_prepareTimeout.stop();
+        const QByteArray output = m_prepare.readAll();
+        if (status != QProcess::NormalExit || code != 0) {
+            if (status == QProcess::NormalExit && code == 10) {
+                reportExpiredBuild();
+                return;
+            }
+            // The setup output can contain user input. Report only the operation.
+            m_failure = m_prepare.arguments().constFirst() == QLatin1StringView("setup-api-key")
+                ? QStringLiteral("Soloist could not save the API key.")
+                : QStringLiteral("Could not read the Soloist command options.");
+            emit stateChanged();
+            return;
+        }
+        if (m_prepare.arguments().constFirst() == QLatin1StringView("--help")) {
+            m_audioDeviceOption = output.contains("--audio-device");
+            // Soloist 1.4+ accepts a key on stdin. Keep an environment override
+            // transient instead of persisting it in the daemon's data directory.
+            if (output.contains("setup-api-key") && qEnvironmentVariable("SOLOIST_API_KEY").trimmed().isEmpty()) {
+                m_prepareTimeout.start(5000);
+                m_prepare.start(m_config.program, {QStringLiteral("setup-api-key"), QStringLiteral("--data-dir"),
+                                                   m_config.dataDirectory});
+                m_prepare.write(m_config.apiKey.toUtf8() + '\n');
+                m_prepare.closeWriteChannel();
+                return;
+            }
+            launchDaemon(false);
+        } else {
+            launchDaemon(true);
+        }
+    });
 #ifdef Q_OS_LINUX
     // soloist goes with a swiftify that crashes or is killed too. one left
     // behind holds the data directory, and the next soloist will not start
     m_process.setChildProcessModifier([] { ::prctl(PR_SET_PDEATHSIG, SIGTERM); });
 #elif defined(Q_OS_WIN)
+    m_prepare.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments *args) {
+        args->flags |= CREATE_NO_WINDOW;
+    });
     m_process.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments *args) {
         args->flags |= CREATE_NO_WINDOW | ABOVE_NORMAL_PRIORITY_CLASS;
     });
@@ -133,10 +178,8 @@ SoloistCore::SoloistCore(PlaybackCore *fallback, SoloistConfig config, QObject *
 #endif
     connect(&m_process, &QProcess::readyRead, this, [this] {
         const QString output = QString::fromUtf8(m_process.readAll());
-        for (const QStringView line : QStringView(output).split(u'\n', Qt::SkipEmptyParts)) {
-            qCDebug(lcSoloist).noquote() << line;
-        }
         m_processOutput = (m_processOutput + output).right(kOutputTail);
+        m_processOutput.replace(m_config.apiKey, QStringLiteral("[redacted]"));
     });
     connect(&m_process, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
 #ifdef Q_OS_WIN
@@ -150,16 +193,14 @@ SoloistCore::SoloistCore(PlaybackCore *fallback, SoloistConfig config, QObject *
         m_active = false;
         m_status = Status::Idle;
         // exit code 10 is a build past its 90 days
+        if (code == 10 && status == QProcess::NormalExit) {
+            reportExpiredBuild();
+            return;
+        }
         const QString last = m_processOutput.trimmed().section(u'\n', -3);
-        const bool expired = code == 10 && status == QProcess::NormalExit;
-        m_failure = expired
-            ? QStringLiteral("This Soloist build has expired. A new one is being downloaded from Spotify; try again in a moment.")
-            : QStringLiteral("Soloist stopped (exit code %1). %2").arg(code).arg(last);
+        m_failure = QStringLiteral("Soloist stopped (exit code %1). %2").arg(code).arg(last);
         qCWarning(lcSoloist).noquote() << m_failure;
         emit stateChanged();
-        if (expired) {
-            emit buildExpired();
-        }
     });
     connect(&m_process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
         if (error == QProcess::FailedToStart) {
@@ -182,6 +223,7 @@ SoloistCore::SoloistCore(PlaybackCore *fallback, SoloistConfig config, QObject *
         const bool wasOpen = m_socketOpen;
         m_socketOpen = false;
         m_authKnown = false;
+        m_loggedIn = false;
         // soloist still running lost its socket, so it is opened again
         if (m_process.state() != QProcess::NotRunning && !m_portWatch.isActive()) {
             watchForSocket(wasOpen);
@@ -200,7 +242,9 @@ SoloistCore::SoloistCore(PlaybackCore *fallback, SoloistConfig config, QObject *
 
     // Do not launch a second Spotify device while librespot is working.
     if (m_useSoloist) {
-        QTimer::singleShot(0, this, &SoloistCore::startDaemon);
+        QTimer::singleShot(0, this, [this, resets = m_resets] {
+            if (resets == m_resets && m_useSoloist) startDaemon();
+        });
     }
     connect(m_fallback, &PlaybackCore::remoteTrackStarted, this, [this](const Song &song) {
         if (!m_useSoloist) emit remoteTrackStarted(song);
@@ -250,6 +294,12 @@ void SoloistCore::stopDaemon()
     m_portWatch.stop();
     // intentional stops are not failures: no "soloist stopped" error, and no
     // reconnect while the binary is being replaced
+    m_prepareTimeout.stop();
+    const QSignalBlocker blockPrepare(m_prepare);
+    if (m_prepare.state() != QProcess::NotRunning) {
+        m_prepare.kill();
+        m_prepare.waitForFinished(1000);
+    }
     const QSignalBlocker blockProcess(m_process);
     const QSignalBlocker blockSocket(m_socket);
     m_socket.abort();
@@ -270,15 +320,30 @@ void SoloistCore::stopDaemon()
     m_loggedIn = false;
     m_active = false;
     m_status = Status::Idle;
+    ++m_resets;
+    m_expectedUri.clear();
+    m_expectedStarted = false;
+    m_endOfTrack = false;
+    m_endAtMs = 0;
+    m_remote = false;
+    m_reportedPlaying.reset();
+    m_item = {};
+    m_itemUri.clear();
+    m_durationMs = m_anchorPositionMs = m_anchorTimestampMs = 0;
+    m_anchorSpeed = 0;
+    m_repeat.clear();
+    m_lastError.clear();
+    m_failure.clear();
+    gate(false);
+    emit stateChanged();
 }
 
 void SoloistCore::reloadConfiguration()
 {
+    stopDaemon();
     const bool tryLibrespot = m_config.tryLibrespot;
     m_config = configured();
     m_config.tryLibrespot = tryLibrespot;
-    stopDaemon();
-    m_failure.clear();
     if (m_useSoloist) startDaemon();
     emit stateChanged();
 }
@@ -297,16 +362,6 @@ void SoloistCore::setPreferSoloist(bool prefer)
         stopDaemon();
         m_useSoloist = false;
         emit backendChanged();
-        // waiting soloist calls end, and what soloist was told about is moot
-        ++m_resets;
-        m_expectedUri.clear();
-        m_expectedStarted = false;
-        m_endOfTrack = false;
-        m_endAtMs = 0;
-        m_remote = false;
-        m_reportedPlaying.reset();
-        m_failure.clear();
-        gate(false);
         try {
             m_fallback->setVolume(m_volume);
         } catch (const SpotifyError &) {
@@ -329,9 +384,22 @@ void SoloistCore::useSoloist()
 
 // --- the daemon -----------------------------------------------------------------
 
+void SoloistCore::reportExpiredBuild()
+{
+    // An explicit executable always wins over the managed download. Replacing
+    // the latter would keep relaunching the same expired program.
+    const bool pinned = !qEnvironmentVariableIsEmpty("SWIFTIFY_SOLOIST")
+        && m_config.program != soloist::installedProgram();
+    m_failure = pinned
+        ? QStringLiteral("This Soloist build has expired. Update the program selected by SWIFTIFY_SOLOIST.")
+        : QStringLiteral("This Soloist build has expired. A new one is being downloaded from Spotify; try again in a moment.");
+    emit stateChanged();
+    if (!pinned) emit buildExpired();
+}
+
 void SoloistCore::startDaemon()
 {
-    if (m_process.state() != QProcess::NotRunning) {
+    if (m_process.state() != QProcess::NotRunning || m_prepare.state() != QProcess::NotRunning) {
         return;
     }
     m_failure.clear();
@@ -351,8 +419,8 @@ void SoloistCore::startDaemon()
         m_failure = soloist::platformSupported()
             ? QStringLiteral("Spotify plays through Spotify Soloist, which is not installed yet. "
                              "Install it in Settings → Spotify Soloist.")
-            : QStringLiteral("Spotify Soloist has no build for this computer, so Spotify cannot play here. "
-                             "It runs on Linux, Apple Silicon Macs and 64-bit Windows. Your own music files still play.");
+            : QStringLiteral("Spotify Soloist has no build for this computer. "
+                             "It runs on Linux, Apple Silicon Macs and 64-bit Windows.");
         emit stateChanged();
         return;
     }
@@ -362,8 +430,18 @@ void SoloistCore::startDaemon()
         emit stateChanged();
         return;
     }
+    if (!QDir().mkpath(m_config.dataDirectory)) {
+        m_failure = QStringLiteral("Could not create %1").arg(m_config.dataDirectory);
+        emit stateChanged();
+        return;
+    }
+    m_prepareTimeout.start(5000);
+    m_prepare.start(m_config.program, {QStringLiteral("--help")});
+}
+
+void SoloistCore::launchDaemon(bool keyStored)
+{
     m_processOutput.clear();
-    QDir().mkpath(m_config.dataDirectory);
 #ifdef Q_OS_MACOS
     // macos has no PR_SET_PDEATHSIG; a soloist left behind by a killed
     // swiftify holds the data directory until it is stopped
@@ -400,14 +478,17 @@ void SoloistCore::startDaemon()
 
     QStringList arguments{
         QStringLiteral("--device-name"), m_config.deviceName,
-        QStringLiteral("--api-key"), m_config.apiKey,
         QStringLiteral("--data-dir"), m_config.dataDirectory,
         QStringLiteral("--ws"), QStringLiteral("127.0.0.1:0"),
         QStringLiteral("--initial-volume"), QString::number(soloistVolume()),
     };
+    if (!keyStored) {
+        arguments << QStringLiteral("--api-key") << m_config.apiKey;
+    }
 #ifdef SWIFTIFY_DESKTOP_INTEGRATION
     if (m_routed) {
-        arguments << QStringLiteral("--pipewire-device") << SoloistAudioRoute::sinkName();
+        arguments << (m_audioDeviceOption ? QStringLiteral("--audio-device") : QStringLiteral("--pipewire-device"))
+                  << SoloistAudioRoute::sinkName();
     }
 #endif
     qCInfo(lcSoloist).noquote() << "Starting" << m_config.program;
@@ -434,7 +515,7 @@ void SoloistCore::connectSocket()
     QFile file(m_config.dataDirectory + QStringLiteral("/ws.port"));
     bool ok = false;
     const int port = file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()).trimmed().toInt(&ok) : 0;
-    if (!ok || port <= 0) {
+    if (!ok || port <= 0 || port > 65535) {
         return;
     }
     m_portWatch.stop();
@@ -445,7 +526,7 @@ void SoloistCore::send(const QString &command, QJsonObject fields)
 {
     // every command used here needs a login; one sent before would only come
     // back as an error, and fail the next play
-    if (!m_socketOpen || !m_loggedIn) {
+    if (!m_socketOpen || !m_authKnown || !m_loggedIn) {
         return;
     }
     fields.insert(QStringLiteral("type"), QStringLiteral("command"));
@@ -475,31 +556,11 @@ void SoloistCore::handleMessage(const QString &text)
         applyPlaybackState(message);
     } else if (type == QLatin1StringView("position_sync")) {
         applyPosition(message.value(QStringLiteral("position")).toObject());
-    } else if (type == QLatin1StringView("device_changed")) {
-        m_active = message.value(QStringLiteral("is_active")).toBool();
-        if (message.contains(QStringLiteral("volume"))) {
-            const int vol = message.value(QStringLiteral("volume")).toInt(-1);
-            if (vol >= 0 && vol <= 100) {
-                const float newVol = float(vol) / 100.0f;
-                if (std::abs(newVol - m_volume) >= 0.005f) {
-                    m_volume = newVol;
-                    m_heardGain = heardGain(m_volume);
-                    emit remoteVolumeChanged(m_volume);
-                }
-            }
+    } else if (type == QLatin1StringView("device_changed") || type == QLatin1StringView("volume_changed")) {
+        if (message.contains(QStringLiteral("is_active"))) {
+            m_active = message.value(QStringLiteral("is_active")).toBool();
         }
-    } else if (type == QLatin1StringView("volume_changed")) {
-        if (message.contains(QStringLiteral("volume"))) {
-            const int vol = message.value(QStringLiteral("volume")).toInt(-1);
-            if (vol >= 0 && vol <= 100) {
-                const float newVol = float(vol) / 100.0f;
-                if (std::abs(newVol - m_volume) >= 0.005f) {
-                    m_volume = newVol;
-                    m_heardGain = heardGain(m_volume);
-                    emit remoteVolumeChanged(m_volume);
-                }
-            }
-        }
+        applyVolume(message.value(QStringLiteral("volume")));
     } else if (type == QLatin1StringView("options_changed")) {
         m_repeat = message.value(QStringLiteral("options")).toObject().value(QStringLiteral("repeat")).toString();
     } else if (type == QLatin1StringView("error")) {
@@ -508,7 +569,6 @@ void SoloistCore::handleMessage(const QString &text)
     } else {
         return;
     }
-    ++m_messages;
     followRemote();
     emit stateChanged();
 }
@@ -615,17 +675,16 @@ void SoloistCore::applyPlaybackState(const QJsonObject &state)
     if (state.contains(QStringLiteral("options"))) {
         m_repeat = state.value(QStringLiteral("options")).toObject().value(QStringLiteral("repeat")).toString();
     }
-    if (state.contains(QStringLiteral("volume"))) {
-        const int vol = state.value(QStringLiteral("volume")).toInt(-1);
-        if (vol >= 0 && vol <= 100) {
-            const float newVol = float(vol) / 100.0f;
-            if (std::abs(newVol - m_volume) >= 0.005f) {
-                m_volume = newVol;
-                m_heardGain = heardGain(m_volume);
-                emit remoteVolumeChanged(m_volume);
-            }
-        }
-    }
+    applyVolume(state.value(QStringLiteral("volume")));
+}
+
+void SoloistCore::applyVolume(const QJsonValue &value)
+{
+    const int percent = value.toInt(-1);
+    if (percent < 0 || percent > 100 || percent == soloistVolume()) return;
+    m_volume = float(percent) / 100.0f;
+    m_heardGain = heardGain(m_volume);
+    emit remoteVolumeChanged(m_volume);
 }
 
 void SoloistCore::applyItem(const QJsonObject &item)
@@ -640,6 +699,9 @@ void SoloistCore::applyItem(const QJsonObject &item)
     }
     if (uri != m_itemUri) {
         m_endAtMs = 0;
+        // A track change and its position can arrive in separate frames.
+        m_anchorPositionMs = m_anchorTimestampMs = 0;
+        m_anchorSpeed = 0;
     }
     m_itemUri = uri;
     m_item = item;
@@ -653,10 +715,9 @@ void SoloistCore::applyItem(const QJsonObject &item)
 
 void SoloistCore::applyPosition(const QJsonObject &position)
 {
-    if (position.isEmpty()) {
-        return;
-    }
-    const qint64 positionMs = qint64(position.value(QStringLiteral("position_ms")).toDouble());
+    const qint64 positionMs = position.value(QStringLiteral("position_ms")).toInteger(-1);
+    if (positionMs < 0) return;
+    ++m_positionRevision;
     const bool expected = m_expectedStarted && m_itemUri == m_expectedUri && m_durationMs > 0;
     // a song started over from near its end (repeat, set from another app)
     // has ended too. the last position reported counts, not an estimate:
@@ -831,11 +892,9 @@ QCoro::Task<> SoloistCore::playTrack(QString spotifyUri)
         send(QStringLiteral("set_repeat_track"), {{QStringLiteral("enabled"), false}});
         send(QStringLiteral("set_repeat_context"), {{QStringLiteral("enabled"), false}});
     }
-    // swiftify's output takes soloist's sink over again: after a file, the
-    // file output played that instead
     playRouted();
     const quint64 itemBefore = m_itemRevision;
-    const quint64 sentAt = m_messages;
+    const quint64 positionBefore = m_positionRevision;
     send(QStringLiteral("play"), {{QStringLiteral("uri"), spotifyUri}});
     bool recoveryChecked = false;
 
@@ -852,10 +911,13 @@ QCoro::Task<> SoloistCore::playTrack(QString spotifyUri)
         if (!m_failure.isEmpty()) {
             throw SpotifyError(SpotifyError::Kind::Core, m_failure);
         }
-        // news from after the command, so a song played again counts only
-        // once it has started over
-        if (m_messages > sentAt && m_itemUri == spotifyUri && m_status == Status::Playing
-            && estimatedPositionMs() < 10'000) {
+        if (m_authKnown && !m_loggedIn) {
+            throw SpotifyError(SpotifyError::Kind::Session, kPairingMessage.arg(m_config.deviceName));
+        }
+        // A successful command or volume event does not mean playback started.
+        const bool freshPlayback = m_itemRevision > itemBefore || m_positionRevision > positionBefore;
+        if (m_socketOpen && m_authKnown && freshPlayback && m_itemUri == spotifyUri
+            && m_status == Status::Playing && estimatedPositionMs() < 10'000) {
             break;
         }
         // Recover a command lost during autoplay, but do not restart a stream
@@ -931,8 +993,11 @@ void SoloistCore::play()
         m_fallback->play();
         return;
     }
-    if (!m_socketOpen) {
+    if (!m_socketOpen || !m_authKnown) {
         throw SpotifyError(SpotifyError::Kind::Core, m_failure.isEmpty() ? QStringLiteral("Soloist isn't running.") : m_failure);
+    }
+    if (!m_loggedIn) {
+        throw SpotifyError(SpotifyError::Kind::Session, kPairingMessage.arg(m_config.deviceName));
     }
     gate(false);
     playRouted();
@@ -1048,14 +1113,6 @@ void SoloistCore::reset()
     stopDaemon();
     m_useSoloist = !m_config.tryLibrespot;
     emit backendChanged();
-    ++m_resets;
-    m_expectedUri.clear();
-    m_expectedStarted = false;
-    m_endOfTrack = false;
-    m_endAtMs = 0;
-    m_remote = false;
-    m_reportedPlaying.reset();
-    gate(false);
     m_fallback->reset();
     emit stateChanged();
 }
@@ -1132,8 +1189,12 @@ void SoloistCore::setSpectrumEnabled(bool enabled)
 
 int SoloistCore::spectrumLevels(float *out, int capacity) const
 {
-    // unrouted, soloist's audio goes straight to pipewire, past the analyser
-    return !m_useSoloist || m_routed ? m_fallback->spectrumLevels(out, capacity) : 0;
+    if (!m_useSoloist || m_routed) return m_fallback->spectrumLevels(out, capacity);
+#ifdef Q_OS_WIN
+    // WASAPI loopback feeds the analyser without routing the speaker output.
+    if (m_loopback->active()) return m_fallback->spectrumLevels(out, capacity);
+#endif
+    return 0;
 }
 
 } // namespace swiftify

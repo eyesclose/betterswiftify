@@ -27,6 +27,8 @@ SoloistInstaller::SoloistInstaller(QObject *parent)
 {
     s_instance = this;
     m_process.setProcessChannelMode(QProcess::MergedChannels);
+    m_processTimeout.setSingleShot(true);
+    connect(&m_processTimeout, &QTimer::timeout, &m_process, &QProcess::kill);
     refresh();
 }
 
@@ -85,7 +87,9 @@ void SoloistInstaller::refresh()
     m_apiKeyConfigured = !soloist::readApiKey().isEmpty();
     const soloist::InstallMetadata metadata = soloist::readMetadata();
     m_version = metadata.version;
-    m_updateRecommended = soloist::needsRefresh(metadata, QDateTime::currentDateTime());
+    const bool managed = m_programPath == soloist::installedProgram();
+    if (!managed) m_version.clear();
+    m_updateRecommended = managed && soloist::needsRefresh(metadata, QDateTime::currentDateTime());
     emit refreshed();
 }
 
@@ -102,6 +106,8 @@ bool SoloistInstaller::saveApiKey(const QString &key)
     }
     setStatus(QStringLiteral("API key saved."));
     refresh();
+    // A key change replaces the running daemon too, even for a paused song.
+    emit aboutToReplace();
     emit configurationChanged();
     return true;
 }
@@ -117,7 +123,8 @@ void SoloistInstaller::install()
                                  "It runs on Linux, Apple Silicon Macs and 64-bit Windows."));
         return;
     }
-    m_extractDir = std::make_unique<QTemporaryDir>();
+    QDir().mkpath(soloist::installDirectory());
+    m_extractDir = std::make_unique<QTemporaryDir>(soloist::installDirectory() + QStringLiteral("/stage-XXXXXX"));
     if (!m_extractDir->isValid()) {
         setStatus(QStringLiteral("Could not create a temporary directory."));
         return;
@@ -127,7 +134,10 @@ void SoloistInstaller::install()
         return;
     }
     // a reinstall starts with an empty archive, not last time's bytes
-    m_archive.resize(0);
+    if (!m_archive.resize(0) || !m_archive.seek(0)) {
+        fail(QStringLiteral("Could not download Soloist: %1").arg(m_archive.errorString()));
+        return;
+    }
     setBusy(true);
     setProgress(0);
     setStatus(QStringLiteral("Downloading Soloist from Spotify…"));
@@ -137,9 +147,8 @@ void SoloistInstaller::install()
     request.setTransferTimeout(180000);
     m_reply = m_network.get(request);
     connect(m_reply, &QNetworkReply::readyRead, this, [this] {
-        if (m_archive.isOpen()) {
-            m_archive.write(m_reply->readAll());
-        }
+        const QByteArray data = m_reply->readAll();
+        if (m_archive.write(data) != data.size()) m_reply->abort();
     });
     connect(m_reply, &QNetworkReply::downloadProgress, this, [this](qint64 received, qint64 total) {
         if (total > 0) {
@@ -151,8 +160,11 @@ void SoloistInstaller::install()
             m_reply->deleteLater();
             m_reply = nullptr;
         });
-        m_archive.write(m_reply->readAll());
-        m_archive.flush();
+        const QByteArray tail = m_reply->readAll();
+        if (m_archive.write(tail) != tail.size() || !m_archive.flush()) {
+            fail(QStringLiteral("Could not download Soloist: %1").arg(m_archive.errorString()));
+            return;
+        }
         if (m_reply->error() != QNetworkReply::NoError) {
             fail(QStringLiteral("Could not download Soloist: %1").arg(m_reply->errorString()));
             return;
@@ -173,69 +185,68 @@ void SoloistInstaller::extract()
         return;
     }
     m_process.disconnect(this);
-    connect(&m_process, &QProcess::finished, this, [this](int code, QProcess::ExitStatus) {
-        if (code != 0) {
+    connect(&m_process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart) {
+            fail(QStringLiteral("Could not unpack Soloist: %1").arg(m_process.errorString()));
+        }
+    });
+    connect(&m_process, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
+        m_processTimeout.stop();
+        if (code != 0 || status != QProcess::NormalExit) {
             fail(QStringLiteral("Could not unpack Soloist: %1").arg(QString::fromUtf8(m_process.readAll())));
             return;
         }
         installBinary();
     });
+    m_processTimeout.start(60000);
     m_process.start(tar, {QStringLiteral("-xf"), m_archive.fileName(),
                           QStringLiteral("-C"), m_extractDir->path()});
 }
 
 void SoloistInstaller::installBinary()
 {
-    QString extracted;
     QDirIterator it(m_extractDir->path(), {soloist::executableName()},
-                    QDir::Files | QDir::Executable, QDirIterator::Subdirectories);
-    if (it.hasNext()) {
-        extracted = it.next();
-    }
-    if (extracted.isEmpty()) {
-        // windows archives do not always carry the executable bit
-        QDirIterator any(m_extractDir->path(), {soloist::executableName()}, QDir::Files, QDirIterator::Subdirectories);
-        if (any.hasNext()) {
-            extracted = any.next();
-        }
-    }
-    if (extracted.isEmpty()) {
+                    QDir::Files | QDir::NoSymLinks, QDirIterator::Subdirectories);
+    if (!it.hasNext()) {
         fail(QStringLiteral("The Soloist archive did not contain %1.").arg(soloist::executableName()));
         return;
     }
-    QDir().mkpath(soloist::installDirectory());
-    const QString destination = soloist::installedProgram();
-    // a running soloist holds its exe on windows, so stop playback first
-    QFile::remove(destination);
-    if (!QFile::copy(extracted, destination)) {
-        fail(QStringLiteral("Could not install Soloist into %1. Stop Soloist and try again.")
-                 .arg(soloist::installDirectory()));
-        return;
-    }
-    QFile::setPermissions(destination, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner
-                              | QFileDevice::ReadGroup | QFileDevice::ExeGroup
-                              | QFileDevice::ReadOther | QFileDevice::ExeOther);
+    const QString extracted = it.next();
+#ifndef Q_OS_WIN
+    QFile::setPermissions(extracted, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+#endif
     setStatus(QStringLiteral("Checking the Soloist build…"));
-    verify(destination);
-}
-
-void SoloistInstaller::verify(const QString &program)
-{
     m_process.disconnect(this);
-    connect(&m_process, &QProcess::finished, this, [this, program](int code, QProcess::ExitStatus) {
+    connect(&m_process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart) {
+            fail(QStringLiteral("The installed Soloist did not run: %1").arg(m_process.errorString()));
+        }
+    });
+    connect(&m_process, &QProcess::finished, this, [this, extracted](int code, QProcess::ExitStatus status) {
+        m_processTimeout.stop();
         const QString output = QString::fromUtf8(m_process.readAll()).trimmed();
-        if (code != 0) {
+        if (code != 0 || status != QProcess::NormalExit || !output.startsWith(QLatin1StringView("soloist "), Qt::CaseInsensitive)) {
             fail(QStringLiteral("The installed Soloist did not run: %1").arg(output));
             return;
         }
-        finish(output.section(u'\n', 0, 0));
+        // Keep playback running through download and verification. Windows
+        // needs the old program closed only when committing the replacement.
+        emit aboutToReplace();
+        if (!soloist::replaceProgram(extracted, soloist::installedProgram())) {
+            fail(QStringLiteral("Could not install Soloist into %1. Stop Soloist and try again.")
+                     .arg(soloist::installDirectory()));
+            return;
+        }
+        finish(output.section(u'\n', 0, 0).trimmed());
     });
-    m_process.start(program, {QStringLiteral("--version")});
+    m_processTimeout.start(10000);
+    m_process.start(extracted, {QStringLiteral("--version")});
 }
 
 void SoloistInstaller::finish(const QString &version)
 {
     m_archive.close();
+    m_extractDir.reset();
     soloist::InstallMetadata metadata;
     metadata.installedAt = QDateTime::currentDateTime();
     metadata.version = version;
@@ -252,7 +263,9 @@ void SoloistInstaller::finish(const QString &version)
 
 void SoloistInstaller::fail(const QString &message)
 {
+    m_processTimeout.stop();
     m_archive.close();
+    m_extractDir.reset();
     setBusy(false);
     setProgress(-1);
     setStatus(message);

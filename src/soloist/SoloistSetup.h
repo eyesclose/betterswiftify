@@ -11,9 +11,11 @@ namespace swiftify::soloist {
 /// soloist binaries
 QString installDirectory();
 QString installedProgram();
+/// Commit a verified build atomically, keeping the old executable on failure.
+bool replaceProgram(const QString &source, const QString &destination);
 QString apiKeyPath();
-QString readApiKey();
-bool writeApiKey(const QString &key, QString *error = nullptr);
+QString readApiKey(const QString &path = apiKeyPath());
+bool writeApiKey(const QString &key, QString *error = nullptr, const QString &path = apiKeyPath());
 /// besides the PATH: the app's own install, and where soloist's guide puts it
 QStringList programSearchPaths();
 QString findProgram();
@@ -36,7 +38,7 @@ struct InstallMetadata {
 InstallMetadata readMetadata();
 void writeMetadata(const InstallMetadata &metadata);
 /// soloist builds exit with code 10 once they are 90 days old, so the app's
-/// own build is replaced before that; `installedAt` is when it was downloaded
+/// own build is replaced before that. Old metadata may only have an install date.
 bool needsRefresh(const InstallMetadata &metadata, const QDateTime &now);
 
 } // namespace swiftify::soloist
