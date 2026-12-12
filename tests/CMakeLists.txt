@@ -44,6 +44,7 @@ swiftify_test(tst_spotifylink)
 swiftify_test(tst_spectrum FakeCore.h)
 swiftify_test(tst_covers)
 swiftify_test(tst_views FakeCore.h)
+swiftify_test(tst_mainwindow FakeCore.h ViewRig.h)
 swiftify_test(tst_session FakeCore.h)
 swiftify_test(tst_vault FakeCore.h)
 swiftify_test(tst_soloist FakeCore.h)
@@ -53,7 +54,14 @@ swiftify_test(tst_stats StatsFixtures.h)
 set(QT_NO_PRIVATE_MODULE_WARNING ON)
 find_package(Qt6 REQUIRED COMPONENTS GuiPrivate)
 target_link_libraries(tst_views PRIVATE swiftify_appplugin Qt6::GuiPrivate)
+target_link_libraries(tst_mainwindow PRIVATE swiftify_appplugin Qt6::GuiPrivate)
 if(WIN32)
+    # D3D11 can render to textures without a desktop. The offscreen platform
+    # has no native swap chain, so top-level windows use its software backend.
+    set_tests_properties(tst_views PROPERTIES ENVIRONMENT
+        "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=rhi;QSG_RHI_BACKEND=d3d11;QSG_RHI_PREFER_SOFTWARE_RENDERER=1")
+    set_tests_properties(tst_mainwindow PROPERTIES ENVIRONMENT
+        "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
     find_program(SWIFTIFY_POWERSHELL NAMES powershell pwsh)
     if(SWIFTIFY_POWERSHELL)
         add_test(NAME windows_build_script

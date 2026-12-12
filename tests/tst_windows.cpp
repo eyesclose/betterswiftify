@@ -222,8 +222,7 @@ private slots:
         QCOMPARE(close->x(), 0.0);
         QVERIFY(close->x() + close->width() < maximize->x());
         QVERIFY(maximize->x() + maximize->width() < minimize->x());
-        rig.session.setInitialLibraryLoader({});
-        rig.session.restoreSavedSessions();
+        rig.connectPlayback();
         QTRY_VERIFY(!rig.session.isEvaluatingStoredLogin());
         for (int width : {526, 1280}) {
             window->setWidth(width);

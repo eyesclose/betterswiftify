@@ -100,7 +100,9 @@ struct ViewRig {
         engine.addImageProvider(QStringLiteral("art"), new ArtworkImageProvider);
         library.attachPlayer(&player);
         window->resize(kSize);
-        gpu = control->initialize() && attachTexture();
+        // The software scene graph has no QRhi to initialise.
+        gpu = window->rendererInterface()->graphicsApi() != QSGRendererInterface::Software
+            && control->initialize() && attachTexture();
         if (!gpu) {
             window = std::make_unique<QQuickWindow>();
             control.reset();

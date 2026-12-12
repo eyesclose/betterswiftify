@@ -870,6 +870,24 @@ private slots:
         QCOMPARE(qmlInstaller, &installer);
     }
 
+    void theSoloistKeyIsMasked()
+    {
+        SoloistInstaller installer(nullptr);
+        Rig rig;
+        const auto pages = rig.show(QStringLiteral("SettingsPages"));
+        QVERIFY(pages);
+        pages->setProperty("page", 5);
+        Rig::settle();
+        auto *key = pages->findChild<QQuickItem *>(QStringLiteral("soloistKey"));
+        QVERIFY(key);
+        const QString sample = QStringLiteral("test-value");
+        key->setProperty("text", sample);
+        const auto shown = key->property("displayText").toString();
+        key->setProperty("text", QString());
+        QCOMPARE(shown.size(), sample.size());
+        QVERIFY(!shown.contains(sample));
+    }
+
     void losslessSettingsOnlyAppearForSoloist()
     {
         SoloistInstaller installer(nullptr);
@@ -2181,6 +2199,11 @@ private slots:
             "horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter\n"
             "font.family: \"Material Symbols Rounded\"; font.pixelSize: 160\n"
             "font.variableAxes: ({ \"FILL\": 1, \"wght\": 400, \"GRAD\": 0, \"opsz\": 48 }) }").arg(symbol));
+        if (qEnvironmentVariableIsSet("VIEWS_DUMP_ICONS")) {
+            const QString name = qEnvironmentVariable("VIEWS_DUMP_ICONS") + u'/' + symbol;
+            icon.copy(0, 0, 200, 200).save(name + QStringLiteral("-atlas.png"));
+            reference.copy(0, 0, 200, 200).save(name + QStringLiteral("-reference.png"));
+        }
         const auto dark = [](const QImage &image, int x, int y) { return qGray(image.pixel(x, y)) < 128; };
         int holes = 0;
         for (int y = 2; y < 198; ++y) {
@@ -3455,58 +3478,6 @@ private slots:
         QCOMPARE(rig.core.preamp, 3.0f);
     }
 
-    /// every way to a new playlist, a local one, a song's info or a deletion
-    /// every way to a new playlist or the settings
-    /// opens its dialog in the window itself
-    void theWindowOpensItsEditors()
-    {
-        Rig rig;
-        // the tray's menu is native, and the platform tests run on has none
-        rig.settings.setTrayIcon(false);
-        QQmlComponent component(&rig.engine, QUrl(QStringLiteral("qrc:/qt/qml/Swiftify/qml/Main.qml")));
-        std::unique_ptr<QObject> window(component.create());
-        QVERIFY2(window, qPrintable(component.errorString()));
-        Rig::settle();
-        QQmlComponent asker(&rig.engine);
-        asker.setData("import QtQuick\nimport Swiftify\nQtObject {\n"
-                      "    function newPlaylist() { UiState.beginCreatePlaylist() }\n"
-                      "    function settings() { UiState.settingsRequested() }\n"
-                      "}",
-                      QUrl());
-        std::unique_ptr<QObject> ask(asker.create());
-        QVERIFY2(ask, qPrintable(asker.errorString()));
-        const auto opened = [&](const char *type) -> QObject * {
-            for (QObject *candidate : window->findChildren<QObject *>()) {
-                if (QString::fromLatin1(candidate->metaObject()->className()).startsWith(QLatin1StringView(type))
-                    && candidate->property("opened").toBool()) {
-                    return candidate;
-                }
-            }
-            return nullptr;
-        };
-
-        QVERIFY(QMetaObject::invokeMethod(ask.get(), "newPlaylist"));
-        QTRY_VERIFY(opened("PlaylistEditor_QMLTYPE"));
-        QMetaObject::invokeMethod(opened("PlaylistEditor_QMLTYPE"), "close");
-        QTRY_VERIFY(!opened("PlaylistEditor_QMLTYPE"));
-
-        // the settings open over the window, not in one of their own
-        const qsizetype windows = QGuiApplication::topLevelWindows().size();
-        QVERIFY(QMetaObject::invokeMethod(ask.get(), "settings"));
-        QTRY_VERIFY(opened("SettingsDialog_QMLTYPE"));
-        QCOMPARE(QGuiApplication::topLevelWindows().size(), windows);
-        // asked for again, still the one
-        QVERIFY(QMetaObject::invokeMethod(ask.get(), "settings"));
-        Rig::settle();
-        int open = 0;
-        for (QObject *candidate : window->findChildren<QObject *>()) {
-            open += QString::fromLatin1(candidate->metaObject()->className()).startsWith(QLatin1StringView("SettingsDialog_QMLTYPE"));
-        }
-        QCOMPARE(open, 1);
-        QMetaObject::invokeMethod(opened("SettingsDialog_QMLTYPE"), "close");
-        QTRY_VERIFY(!opened("SettingsDialog_QMLTYPE"));
-    }
-
     /// the continue card's title keeps to one line, however long the name
     void theContinueCardKeepsItsTitleToOneLine()
     {
@@ -3757,26 +3728,6 @@ private slots:
         QVERIFY(total > 0);
         const double lean = weighted / total - side / 2.0;
         QVERIFY2(std::abs(lean) < 0.5, qPrintable(QStringLiteral("leans %1 px").arg(lean)));
-    }
-
-    void aQuitIsToldApartFromAClosedWindow()
-    {
-        Rig rig;
-        // closing a window (cmd-w, its close button) is not quitting: the
-        // main window hides on it and the app runs on
-        QQuickWindow other;
-        other.show();
-        Rig::settle();
-        other.close();
-        Rig::settle();
-        QVERIFY(!rig.app.isQuitting());
-        // a quit, however it was asked for, comes to the app first; the main
-        // window then lets itself be closed rather than hiding
-        QSignalSpy quitting(&rig.app, &AppController::quittingChanged);
-        QEvent quit(QEvent::Quit);
-        QCoreApplication::sendEvent(qApp, &quit);
-        QVERIFY(rig.app.isQuitting());
-        QCOMPARE(quitting.count(), 1);
     }
 
     void shapesAreCutToTheRoundedCardTheyAreIn()
@@ -4221,38 +4172,6 @@ private slots:
         QVERIFY(publicRow()->isVisible());
     }
 
-    void aNarrowWindowClosesItsRightPanels()
-    {
-        Rig rig;
-        rig.settings.setTrayIcon(false);
-        rig.settings.setPerformanceMode(true);
-        QQmlComponent component(&rig.engine, QUrl(QStringLiteral("qrc:/qt/qml/Swiftify/qml/Main.qml")));
-        std::unique_ptr<QObject> object(component.create());
-        QVERIFY2(object, qPrintable(component.errorString()));
-        auto *window = qobject_cast<QQuickWindow *>(object.get());
-        QVERIFY(window);
-        QCOMPARE(window->minimumWidth(), 526);
-        QCOMPARE(window->minimumHeight(), 410);
-        window->setWidth(1000);
-        Rig::settle();
-        QVERIFY(window->property("rightPanelFits").toBool());
-        rig.player.setShowingLyrics(true);
-        QVERIFY(rig.player.isShowingLyrics());
-        // 980 - 232 sidebar - 320 inspector - 32 gutters = 396 points.
-        window->setWidth(980);
-        Rig::settle();
-        QVERIFY(!rig.player.isShowingLyrics());
-        QVERIFY(!rig.player.isShowingQueue());
-        window->setWidth(526);
-        rig.player.setShowingQueue(true);
-        Rig::settle();
-        QVERIFY(!rig.player.isShowingQueue());
-        window->setWidth(1000);
-        Rig::settle();
-        QVERIFY(!rig.player.isShowingLyrics());
-        QVERIFY(!rig.player.isShowingQueue());
-    }
-
     void narrowShelfHeadingsKeepTheirActionsClear()
     {
         Rig rig;
@@ -4358,77 +4277,6 @@ private slots:
             }
             QCOMPARE(actions, 2);
         }
-    }
-
-    void windowControlsOnRightMovesControlsAndInspector()
-    {
-        Rig rig;
-        rig.settings.setTrayIcon(false);
-        rig.settings.setPerformanceMode(true);
-        rig.settings.setShowWindowControls(true);
-        rig.settings.setWindowControlsOnRight(false);
-        QQmlComponent component(&rig.engine, QUrl(QStringLiteral("qrc:/qt/qml/Swiftify/qml/Main.qml")));
-        std::unique_ptr<QObject> object(component.create());
-        QVERIFY2(object, qPrintable(component.errorString()));
-        auto *window = qobject_cast<QQuickWindow *>(object.get());
-        QVERIFY(window);
-        window->setWidth(1280);
-        auto *controls = window->findChild<QQuickItem *>(QStringLiteral("appWindowControls"));
-        auto *inspector = window->findChild<QQuickItem *>(QStringLiteral("mainInspector"));
-        auto *close = window->findChild<QQuickItem *>(QStringLiteral("closeWindowButton"));
-        auto *minimize = window->findChild<QQuickItem *>(QStringLiteral("minimizeWindowButton"));
-        QVERIFY(controls && inspector && close && minimize);
-        Rig::settle();
-
-        // Default: controls on left
-        QCOMPARE(controls->x(), 12.0);
-        QCOMPARE(inspector->property("y").toReal(), 8.0);
-        QVERIFY(close->x() < minimize->x());
-
-        // Toggle window controls to right
-        rig.settings.setWindowControlsOnRight(true);
-        Rig::settle();
-
-        if (rig.app.isMacOS()) {
-            // macOS uses native traffic lights, not the in-app controls.
-            // Moving hidden controls must not move the inspector.
-            QCOMPARE(inspector->property("y").toReal(), 8.0);
-            QVERIFY(!controls->isVisible());
-            return;
-        }
-
-        // Controls on right: x is window width - controls width - 12
-        QCOMPARE(controls->x(), window->width() - controls->width() - 12.0);
-        // Inspector moved down by 36: top margin 44 (8 + 36)
-        QCOMPARE(inspector->property("y").toReal(), 44.0);
-        // RightToLeft layout: minimize is on the left, close is on the right
-        QVERIFY(minimize->x() < close->x());
-
-        // Hide window controls
-        rig.settings.setShowWindowControls(false);
-        Rig::settle();
-        QVERIFY(!controls->isVisible());
-        // Inspector returns to top margin 8
-        QCOMPARE(inspector->property("y").toReal(), 8.0);
-
-        // Verify SettingsPages Appearance toggle grays out when window deco is off
-        QQmlComponent settingsComponent(&rig.engine, QUrl(QStringLiteral("qrc:/qt/qml/Swiftify/qml/settings/SettingsPages.qml")));
-        std::unique_ptr<QObject> settingsObject(settingsComponent.create());
-        QVERIFY2(settingsObject, qPrintable(settingsComponent.errorString()));
-        settingsObject->setProperty("page", 3);
-        Rig::settle();
-        auto *switchItem = settingsObject->findChild<QQuickItem *>(QStringLiteral("windowControlsOnRightSwitch"));
-        QVERIFY(switchItem);
-
-        // showWindowControls is currently false -> switch is disabled and grayed out
-        QCOMPARE(switchItem->isEnabled(), false);
-        QVERIFY(switchItem->opacity() < 0.5);
-
-        // When showWindowControls is true -> switch is enabled
-        rig.settings.setShowWindowControls(true);
-        Rig::settle();
-        QCOMPARE(switchItem->isEnabled(), true);
-        QCOMPARE(switchItem->opacity(), 1.0);
     }
 
     void clickingSelectedSortOptionReversesOrder()
@@ -4822,23 +4670,24 @@ private slots:
     void queuePanelUpdatesInPlaceAndRevealsClearOnFocus()
     {
         Rig rig;
-        Song localA;
-        localA.uri = QUrl::fromLocalFile(QStringLiteral("/music/queue-a.flac")).toString();
-        localA.name = QStringLiteral("Track A");
-        localA.artists = QStringLiteral("Artist A");
-        localA.durationMs = 180'000;
-        Song localB;
-        localB.uri = QUrl::fromLocalFile(QStringLiteral("/music/queue-b.flac")).toString();
-        localB.name = QStringLiteral("Track B");
-        localB.artists = QStringLiteral("Artist B");
-        localB.durationMs = 180'000;
+        Song trackA;
+        trackA.uri = QStringLiteral("spotify:track:a");
+        trackA.name = QStringLiteral("Track A");
+        trackA.artists = QStringLiteral("Artist A");
+        trackA.durationMs = 180'000;
+        Song trackB;
+        trackB.uri = QStringLiteral("spotify:track:b");
+        trackB.name = QStringLiteral("Track B");
+        trackB.artists = QStringLiteral("Artist B");
+        trackB.durationMs = 180'000;
         Song queued;
-        queued.uri = QUrl::fromLocalFile(QStringLiteral("/music/queue-extra.flac")).toString();
+        queued.uri = QStringLiteral("spotify:track:extra");
         queued.name = QStringLiteral("Original Queued");
         queued.artists = QStringLiteral("Artist Q");
         queued.durationMs = 180'000;
 
-        rig.player.play(localA, {localA, localB});
+        rig.connectPlayback();
+        rig.player.play(trackA, {trackA, trackB});
         rig.player.playLast(queued);
 
         const auto panel = rig.show(QStringLiteral("QueuePanel"));
@@ -4846,8 +4695,6 @@ private slots:
         Rig::settle();
         rig.render();
 
-        auto *list = panel->findChild<QQuickItem *>(QString(), Qt::FindDirectChildrenOnly);
-        Q_UNUSED(list);
         QQuickItem *listView = nullptr;
         for (QQuickItem *child : panel->childItems()) {
             if (child->metaObject()->inherits(&QQuickItem::staticMetaObject)
@@ -4865,9 +4712,9 @@ private slots:
         QCOMPARE(firstRow->property("song").value<Song>().name, QStringLiteral("Original Queued"));
         QCOMPARE(firstRow->property("inUserQueue").toBool(), true);
 
-        Song updated = queued;
-        updated.name = QStringLiteral("Renamed Queued");
-        rig.player.refreshSongDetails({updated});
+        auto entries = rig.player.queueEntries()->entries();
+        entries.first().song.name = QStringLiteral("Renamed Queued");
+        rig.player.queueEntries()->setEntries(entries);
         Rig::settle();
         QCOMPARE(firstRow->property("song").value<Song>().name, QStringLiteral("Renamed Queued"));
 
@@ -4884,7 +4731,8 @@ private slots:
         QQuickItem *clearWrap = clearButton->parentItem();
         QVERIFY(clearWrap);
         QVERIFY(clearWrap->isVisible());
-        QVERIFY(!clearWrap->property("shown").toBool());
+        QTest::mouseMove(rig.window.get(), QPoint(-1, -1));
+        QTRY_VERIFY(!clearWrap->property("shown").toBool());
 
         clearButton->forceActiveFocus(Qt::TabFocusReason);
         Rig::settle();

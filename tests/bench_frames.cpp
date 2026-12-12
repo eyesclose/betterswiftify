@@ -39,13 +39,17 @@
 #include <private/qsgabstractrenderer_p.h>
 #include <private/qsgrenderer_p.h>
 
+#ifdef Q_OS_WIN
+#include <windows.h>
+#else
 #include <cxxabi.h>
+#endif
 #ifdef __APPLE__
 #include <mach/mach.h>
 #include <sys/qos.h>
 #include <malloc/malloc.h>
-#endif
 #include <pthread.h>
+#endif
 #include <ctime>
 #include <map>
 #include <utility>
@@ -71,9 +75,18 @@ extern "C" void objc_autoreleasePoolPop(void *pool);
 
 double threadMs()
 {
+#ifdef Q_OS_WIN
+    FILETIME created {}, exited {}, kernel {}, user {};
+    if (!GetThreadTimes(GetCurrentThread(), &created, &exited, &kernel, &user)) return 0;
+    const auto ticks = [](FILETIME time) {
+        return (quint64(time.dwHighDateTime) << 32) | time.dwLowDateTime;
+    };
+    return double(ticks(kernel) + ticks(user)) / 10000.0;
+#else
     timespec now {};
     clock_gettime(CLOCK_THREAD_CPUTIME_ID, &now);
     return double(now.tv_sec) * 1e3 + double(now.tv_nsec) / 1e6;
+#endif
 }
 
 /// animations step a frame at a time, as they would at 60 hz
@@ -132,11 +145,15 @@ void captureRenderer(QtMsgType type, const QMessageLogContext &context, const QS
 
 QString demangled(const char *name)
 {
+#ifdef Q_OS_WIN
+    return QString::fromLatin1(name);
+#else
     int status = 0;
     char *text = abi::__cxa_demangle(name, nullptr, nullptr, &status);
     QString result = QString::fromLatin1(status == 0 && text ? text : name);
     std::free(text);
     return result;
+#endif
 }
 
 /// the drawn nodes in the order they are drawn, a letter for each material:

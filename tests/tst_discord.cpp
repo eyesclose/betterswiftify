@@ -520,7 +520,7 @@ private slots:
         FakeCore core;
         SpotifySession session(&core, &credentials, &network, &errors);
         PlaybackController player(&core, &session, &settings, &errors);
-        DiscordPresence presence(&player, &settings, nullptr, [&] { return QStringList {server.fullServerName()}; }, 100);
+        DiscordPresence presence(&player, &settings, nullptr, [&] { return QStringList {server.fullServerName()}; }, 5000);
 
         settings.setDiscordApplicationId(QStringLiteral("123456789012345678"));
         settings.setDiscordEnabled(true);
@@ -545,7 +545,9 @@ private slots:
         // Inactivity timer started because there is no listening activity on startup
         QVERIFY(presence.inactivityTimerActive());
 
-        // When timeout elapses without playback, connection is terminated
+        // Shorten the timer after the handshake so a slow event loop cannot
+        // disconnect the peer before the test even sends READY.
+        presence.setInactivityTimeout(100);
         QTRY_VERIFY(!presence.connected());
         QVERIFY(presence.idleTerminated());
         QTRY_COMPARE(peer->state(), QLocalSocket::UnconnectedState);

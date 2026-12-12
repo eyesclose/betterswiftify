@@ -194,7 +194,14 @@ std::shared_ptr<const SymbolGlyph> glyphFor(const QString &name, qreal fill, int
                 }
             }
         }
-        if (!drawn.isEmpty()) {
+        if (drawn.isEmpty() && indexes.size() == 1) {
+            // Large glyph runs can produce a blank raster on Windows. Ask
+            // the font engine for the glyph mask directly in that case.
+            const auto raw = QRawFont::fromFont(font);
+            const auto scale = QTransform::fromScale(ratio, ratio);
+            glyph->coverage = raw.alphaMapForGlyph(indexes.front(), QRawFont::PixelAntialiasing, scale);
+            glyph->offset = scale.mapRect(bounds).toAlignedRect().topLeft();
+        } else if (!drawn.isEmpty()) {
             glyph->coverage = canvas.copy(drawn).convertToFormat(QImage::Format_Alpha8);
             glyph->offset = area.topLeft() + drawn.topLeft();
         }
