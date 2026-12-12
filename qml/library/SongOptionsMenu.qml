@@ -18,23 +18,58 @@
 
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Templates as T
 import Swiftify
 
 // SongOptionsContent: save, go to album or artist, queue, and add to
-// or remove from a playlist. one instance per window, opened at the pointer.
+// or remove from a playlist. one instance per window, anchored to the button
+// that opened it or placed at the pointer on right-click.
 StyledMenu {
     id: root
 
     property song song
     property bool allowsPlaylistRemoval: false
+    property bool allowsQueueRemoval: false
     readonly property bool saved: Library.savedRevision >= 0 && Library.isSaved(song.uri)
     property var editablePlaylists: []
+    property Item currentAnchor
+    // stationary copy of the trigger button so animations on the button do not
+    // move the popup, while CloseOnPressOutsideParent lets the button toggle it
+    readonly property Item popupAnchor: Item {}
 
-    function openFor(target: song, allowsRemoval: bool) {
+    onClosed: currentAnchor = null
+
+    function openFor(target: song, allowsRemoval: bool, allowsQueueRemove: bool, anchor: Item) {
+        if (anchor && visible && currentAnchor === anchor) {
+            close()
+            return
+        }
         song = target
         allowsPlaylistRemoval = allowsRemoval
+        allowsQueueRemoval = allowsQueueRemove
         editablePlaylists = Library.editablePlaylists()
-        popup()
+        currentAnchor = anchor
+        const list = contentItem as ListView
+        if (list) {
+            list.forceLayout()
+        }
+        if (anchor && anchor.parent) {
+            const popupParent = anchor.Window.window ? anchor.Window.window.contentItem : anchor.parent
+            const position = anchor.parent.mapToItem(popupParent, anchor.x, anchor.y)
+            popupAnchor.parent = popupParent
+            popupAnchor.x = position.x
+            popupAnchor.y = position.y
+            popupAnchor.width = anchor.width
+            popupAnchor.height = anchor.height
+            closePolicy = T.Popup.CloseOnEscape | T.Popup.CloseOnPressOutsideParent
+            popup(popupAnchor, 0, popupAnchor.height)
+        } else {
+            if (popupAnchor.parent) {
+                parent = popupAnchor.parent
+            }
+            closePolicy = T.Popup.CloseOnEscape | T.Popup.CloseOnPressOutside
+            popup()
+        }
     }
 
     StyledMenuItem {
@@ -63,6 +98,16 @@ StyledMenu {
         symbol: "person"
         onTriggered: UiState.goToArtist(root.song)
     }
+    StyledMenuItem {
+        visible: root.song.shareUrl.length > 0
+        height: visible ? implicitHeight : 0
+        text: qsTr("Copy Link")
+        symbol: "link"
+        onTriggered: {
+            App.copyToClipboard(root.song.shareUrl)
+            UiState.toastRequested(qsTr("Song link copied"))
+        }
+    }
     StyledMenuSeparator {}
     StyledMenuItem {
         text: qsTr("Play Next")
@@ -70,7 +115,7 @@ StyledMenu {
         onTriggered: Player.playNext(root.song)
     }
     StyledMenuItem {
-        text: qsTr("Play Last")
+        text: qsTr("Add to Queue")
         symbol: "playlist_add"
         onTriggered: Player.playLast(root.song)
     }
@@ -98,7 +143,7 @@ StyledMenu {
     }
 
     StyledMenuSeparator {
-        visible: root.allowsPlaylistRemoval
+        visible: root.allowsPlaylistRemoval || root.allowsQueueRemoval
         height: visible ? implicitHeight : 0
     }
     StyledMenuItem {
@@ -108,5 +153,13 @@ StyledMenu {
         symbol: "delete"
         destructive: true
         onTriggered: Library.removeFromSelectedPlaylist(root.song)
+    }
+    StyledMenuItem {
+        visible: root.allowsQueueRemoval
+        height: visible ? implicitHeight : 0
+        text: qsTr("Remove from Queue")
+        symbol: "delete"
+        destructive: true
+        onTriggered: Player.removeFromUserQueue(root.song)
     }
 }

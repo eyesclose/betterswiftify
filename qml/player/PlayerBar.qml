@@ -93,6 +93,7 @@ Item {
             fillWhenToggled: false
             tooltip: Player.shuffle ? qsTr("Disable shuffle") : qsTr("Enable shuffle")
             onClicked: Player.toggleShuffle()
+            onSecondaryClicked: Player.reshuffle()
         }
         TransportButton {
             anchors.verticalCenter: parent.verticalCenter
@@ -254,6 +255,7 @@ Item {
                 onTapped: if (Player.hasSong) UiState.showCatchphrase("")
             }
             TapHandler {
+                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
                 acceptedButtons: Qt.RightButton
                 onTapped: artMenu.popupHere()
             }
@@ -280,6 +282,9 @@ Item {
             anchors.topMargin: 7
             anchors.bottom: seek.top
             layer.enabled: blurAmount > 0.001
+            layer.textureSize: Qt.size(Math.ceil(width * (Settings.zoom > 0 ? Settings.zoom : 1) * (Screen.devicePixelRatio > 0 ? Screen.devicePixelRatio : 1)),
+                                       Math.ceil(height * (Settings.zoom > 0 ? Settings.zoom : 1) * (Screen.devicePixelRatio > 0 ? Screen.devicePixelRatio : 1)))
+            layer.smooth: true
             layer.effect: MultiEffect {
                 blurEnabled: true
                 blur: info.blurAmount
@@ -365,7 +370,7 @@ Item {
                 symbol: "more_horiz"
                 size: 28
                 iconSize: 18
-                onClicked: SongMenus.open(Player.currentSong, false)
+                onClicked: SongMenus.openAt(Player.currentSong, false, more)
             }
         }
 

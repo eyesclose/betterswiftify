@@ -26,6 +26,7 @@
 #endif
 #ifdef Q_OS_WIN
 #include "soloist/SoloistLoopback.h"
+#include "system/windows/WindowsIntegration.h"
 #endif
 
 #include <swiftify_core.h>
@@ -103,7 +104,7 @@ SoloistCore::SoloistCore(PlaybackCore *fallback, SoloistConfig config, QObject *
     m_process.setChildProcessModifier([] { ::prctl(PR_SET_PDEATHSIG, SIGTERM); });
 #elif defined(Q_OS_WIN)
     m_process.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments *args) {
-        args->flags |= CREATE_NO_WINDOW;
+        args->flags |= CREATE_NO_WINDOW | ABOVE_NORMAL_PRIORITY_CLASS;
     });
     m_job = ::CreateJobObjectW(nullptr, nullptr);
     if (m_job) {
@@ -120,11 +121,12 @@ SoloistCore::SoloistCore(PlaybackCore *fallback, SoloistConfig config, QObject *
         if (qEnvironmentVariable("SWIFTIFY_SOLOIST_ROUTE") != QLatin1StringView("off")) {
             m_loopback->start(quint32(m_process.processId()));
         }
-        if (!m_job) {
-            return;
-        }
-        if (HANDLE child = ::OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, FALSE, DWORD(m_process.processId()))) {
-            ::AssignProcessToJobObject(m_job, child);
+        const DWORD access = PROCESS_SET_INFORMATION | (m_job ? (PROCESS_SET_QUOTA | PROCESS_TERMINATE) : 0);
+        if (HANDLE child = ::OpenProcess(access, FALSE, DWORD(m_process.processId()))) {
+            WindowsIntegration::disablePowerThrottling(child);
+            if (m_job) {
+                ::AssignProcessToJobObject(m_job, child);
+            }
             ::CloseHandle(child);
         }
     });

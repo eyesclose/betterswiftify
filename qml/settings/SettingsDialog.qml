@@ -93,10 +93,10 @@ T.Popup {
             width: root.compact ? 72 : 192
             height: Math.max(0, parent.height - y - 16)
             contentHeight: rail.implicitHeight + 16
-            boundsBehavior: Flickable.StopAtBounds
             interactive: contentHeight > height
             clip: true
             ScrollBar.vertical: StyledScrollBar {}
+            OverscrollStretch { target: railScroller }
 
             Column {
                 id: rail
@@ -215,7 +215,7 @@ T.Popup {
             width: parent.width - x - 24
             height: Math.max(0, parent.height - y - 24)
             contentHeight: pages.implicitHeight + 16
-            boundsBehavior: Flickable.StopAtBounds
+            OverscrollStretch { target: scroller }
             clip: true
             ScrollBar.vertical: StyledScrollBar {}
 

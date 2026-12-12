@@ -49,6 +49,8 @@ mod playlist;
 mod discovery;
 mod spectrum;
 mod vault;
+#[cfg(target_os = "windows")]
+mod windows_priority;
 
 use dsp::{EQ_BAND_COUNT, SharedDsp};
 use reporter::Reporter;

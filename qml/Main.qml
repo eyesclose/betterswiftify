@@ -175,8 +175,8 @@ ApplicationWindow {
 
     Connections {
         target: SongMenus
-        function onRequested(song: song, allowsPlaylistRemoval: bool) {
-            songMenu.openFor(song, allowsPlaylistRemoval)
+        function onRequested(song: song, allowsPlaylistRemoval: bool, allowsQueueRemoval: bool, anchor: Item) {
+            songMenu.openFor(song, allowsPlaylistRemoval, allowsQueueRemoval, anchor)
         }
     }
 
@@ -200,6 +200,7 @@ ApplicationWindow {
         const scale = Settings.zoom
         item.transformOrigin = Item.TopLeft
         item.scale = scale
+        item.smooth = true
         if (Math.abs(item.width - width / scale) > 0.01) {
             item.width = width / scale
         }
@@ -246,6 +247,7 @@ ApplicationWindow {
 
             DragHandler {
                 target: null
+                grabPermissions: PointerHandler.TakeOverForbidden
                 onActiveChanged: if (active) window.startSystemMove()
             }
             TapHandler {
@@ -801,6 +803,7 @@ ApplicationWindow {
         onActivated: Library.goBack()
     }
     TapHandler {
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
         acceptedButtons: Qt.BackButton
         enabled: Library.canGoBack && !UiState.immersiveOpen
         onTapped: Library.goBack()

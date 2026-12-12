@@ -91,7 +91,6 @@ Column {
                 spacing: Appearance.sizes.shelfGap
                 leftMargin: root.pageMargin
                 rightMargin: root.pageMargin
-                boundsBehavior: Flickable.StopAtBounds
                 reuseItems: true
                 // no cards built ahead off the edge: each held its cover
                 // decoded in memory, never drawn, for as long as the page was kept
@@ -154,6 +153,8 @@ Column {
                         }
                     }
                 }
+
+                OverscrollStretch { target: cards }
 
                 // back where it was; what it reports before then is its start
                 property bool restored: false

@@ -19,7 +19,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(Swiftify
-    VERSION 0.26.0
+    VERSION 0.26.6
     DESCRIPTION "A native Spotify client"
     LANGUAGES C CXX)
 
@@ -276,7 +276,7 @@ qt_add_library(swiftify_app STATIC)
 qt_add_resources(swiftify_app "swiftify_translations"
     PREFIX "/translations"
     BASE translations
-    FILES translations/ru.json)
+    FILES translations/ru.json translations/de.json)
 qt_add_qml_module(swiftify_app
     URI Swiftify
     VERSION 1.0

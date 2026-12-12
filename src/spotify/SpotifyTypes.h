@@ -93,6 +93,7 @@ struct Song {
     Q_PROPERTY(QList<swiftify::Artist> artistItems MEMBER artistItems FINAL)
     Q_PROPERTY(bool isPlayable MEMBER isPlayable FINAL)
     Q_PROPERTY(bool valid READ isValid FINAL)
+    Q_PROPERTY(QString shareUrl READ shareUrl FINAL)
 
 public:
     Song();
@@ -116,10 +117,12 @@ public:
     bool isValid() const { return !uri.isEmpty(); }
     /// the same occurrence, not merely the same track
     bool isSameInstance(const Song &other) const { return instanceId == other.instanceId; }
-    bool operator==(const Song &other) const { return instanceId == other.instanceId; }
+    bool operator==(const Song &) const = default;
 
     /// the base62 id at the end of the uri
     QString spotifyId() const;
+    /// the open.spotify.com share URL for this track
+    QString shareUrl() const;
     /// the album to open from this song, when spotify told us enough
     Album albumDestination() const;
     Artist primaryArtist() const { return artistItems.isEmpty() ? Artist {} : artistItems.first(); }

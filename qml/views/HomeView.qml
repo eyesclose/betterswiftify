@@ -45,8 +45,9 @@ Flickable {
     readonly property bool spotlightIsCurrent: Player.hasSong && Player.currentSong.instanceId === spotlightSong.instanceId
 
     contentHeight: column.implicitHeight + 24 + Appearance.sizes.playerBarClearance
-    boundsBehavior: Flickable.StopAtBounds
     ScrollBar.vertical: StyledScrollBar { topPadding: 3 + Appearance.sizes.topBarHeight }
+
+    OverscrollStretch { target: root }
 
     /// whether something `top` down the page and `height` tall is in sight,
     /// or within `slack` of it
@@ -172,6 +173,7 @@ Flickable {
                 Reveal.overshoot: 0
 
                 TapHandler {
+                    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
                     acceptedButtons: Qt.RightButton
                     onTapped: SongMenus.open(root.spotlightSong, false)
                 }
@@ -304,10 +306,11 @@ Flickable {
                             }
                         }
                         IconButton {
+                            id: spotlightMore
                             anchors.verticalCenter: parent.verticalCenter
                             symbol: "more_horiz"
                             size: resume.width < 160 ? 28 : 36
-                            onClicked: SongMenus.open(root.spotlightSong, false)
+                            onClicked: SongMenus.openAt(root.spotlightSong, false, spotlightMore)
                         }
                     }
                 }

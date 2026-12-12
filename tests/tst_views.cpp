@@ -1046,6 +1046,70 @@ private slots:
         QCOMPARE(selection->property("text").toString(), QStringLiteral("Interface language"));
     }
 
+    void germanSegmentSwitchesTheInterface()
+    {
+        if (!kGermanTranslationEnabled) {
+            QSKIP("German translation is disabled.");
+        }
+        Rig rig;
+        rig.settings.setLanguage(QStringLiteral("en"));
+        Translations translations(&rig.settings);
+        connect(&translations, &Translations::languageChanged, &rig.engine, &QQmlEngine::retranslate);
+        const auto pages = rig.show(QStringLiteral("SettingsPages"));
+        QVERIFY(pages);
+        pages->setProperty("page", 4);
+        auto *selection = pages->findChild<QObject *>(QStringLiteral("languageSelection"));
+        QVERIFY(selection);
+        QVERIFY(QMetaObject::invokeMethod(selection, "activated", Q_ARG(int, 3)));
+        QCOMPARE(rig.settings.language(), QStringLiteral("de"));
+        QCOMPARE(selection->property("text").toString(), QStringLiteral("Sprache der Oberfläche"));
+        for (int page = 0; page < 8; ++page) {
+            pages->setProperty("page", page);
+            Rig::settle();
+            QVERIFY(!rig.render().isNull());
+        }
+        QVERIFY(QMetaObject::invokeMethod(selection, "activated", Q_ARG(int, 1)));
+        QCOMPARE(rig.settings.language(), QStringLiteral("en"));
+        QCOMPARE(selection->property("text").toString(), QStringLiteral("Interface language"));
+    }
+
+    void disabledGermanIsGrayedOutWithTooltipAndSwitchesBackToEnglish()
+    {
+        if (!kGermanTranslationEnabled) {
+            QSKIP("German translation is disabled.");
+        }
+        const auto restore = qScopeGuard([] { Translations::resetLanguageEnabled(); });
+        Translations::setLanguageEnabled(QStringLiteral("de"), true);
+        Rig rig;
+        rig.settings.setLanguage(QStringLiteral("de"));
+        Translations translations(&rig.settings);
+        connect(&translations, &Translations::languageChanged, &rig.engine, &QQmlEngine::retranslate);
+        const auto pages = rig.show(QStringLiteral("SettingsPages"));
+        QVERIFY(pages);
+        pages->setProperty("page", 4);
+        Rig::settle();
+
+        Translations::setLanguageEnabled(QStringLiteral("de"), false);
+        Rig::settle();
+        rig.render();
+
+        QCOMPARE(rig.settings.language(), QStringLiteral("en"));
+        QCOMPARE(rig.errors.message(),
+                 QStringLiteral("this language is currently disabled due to missing language maintainers. your app language has been switched back to english."));
+
+        auto *selection = pages->findChild<QQuickItem *>(QStringLiteral("languageSelection"));
+        QVERIFY(selection);
+        QCOMPARE(selection->property("currentIndex").toInt(), 1);
+
+        QQmlListReference segments(selection, "segments");
+        QCOMPARE(segments.count(), 4);
+        QObject *germanSegment = segments.at(3);
+        QVERIFY(germanSegment);
+        QCOMPARE(germanSegment->property("enabled").toBool(), false);
+        QCOMPARE(germanSegment->property("tooltip").toString(),
+                 QStringLiteral("this language is currently disabled due to missing language maintainers"));
+    }
+
     void disabledLanguageIsGrayedOutWithTooltipAndSwitchesBackToEnglish()
     {
         const auto restore = qScopeGuard([] { Translations::resetLanguageEnabled(); });
@@ -1072,7 +1136,7 @@ private slots:
         QCOMPARE(selection->property("currentIndex").toInt(), 1);
 
         QQmlListReference segments(selection, "segments");
-        QCOMPARE(segments.count(), 3);
+        QCOMPARE(segments.count(), 4);
         QObject *russianSegment = segments.at(2);
         QVERIFY(russianSegment);
         QCOMPARE(russianSegment->property("enabled").toBool(), false);
@@ -4299,6 +4363,7 @@ private slots:
     void windowControlsOnRightMovesControlsAndInspector()
     {
         Rig rig;
+        rig.settings.setTrayIcon(false);
         rig.settings.setPerformanceMode(true);
         rig.settings.setShowWindowControls(true);
         rig.settings.setWindowControlsOnRight(false);
@@ -4624,6 +4689,233 @@ private slots:
         rig.stats.setPeriod(3);
         Rig::settle();
         QCOMPARE(rig.stats.plays(), 12);
+    }
+
+    /// touching buttons built on RippleButton (including the immersive top bar's
+    /// panel switcher and close button) clicks them instead of being swallowed
+    /// by the right/middle-click TapHandler or the top bar's drag handler
+    void immersiveTopBarAndButtonsAcceptTouchInput()
+    {
+        Rig rig;
+        rig.settings.setPerformanceMode(true);
+        rig.settings.setImmersivePlayerPanel(QStringLiteral("artwork"));
+        rig.playSomething();
+
+        const auto player = rig.show(QStringLiteral("ImmersivePlayer"));
+        QVERIFY(player);
+        auto *close = player->findChild<QQuickItem *>(QStringLiteral("immersiveCloseButton"));
+        auto *switcher = player->findChild<QQuickItem *>(QStringLiteral("immersiveSwitcher"));
+        QVERIFY(close && switcher);
+
+        std::unique_ptr<QPointingDevice> touch(QTest::createTouchDevice(QInputDevice::DeviceType::TouchScreen));
+        const auto tap = [&](QPoint start, QPoint end) {
+            QTest::touchEvent(rig.window.get(), touch.get()).press(0, start);
+            Rig::settle();
+            if (end != start) {
+                QTest::touchEvent(rig.window.get(), touch.get()).move(0, end);
+                Rig::settle();
+            }
+            QTest::touchEvent(rig.window.get(), touch.get()).release(0, end);
+            Rig::settle();
+        };
+
+        // tap the switcher's last segment (Sound)
+        const QPoint soundPoint = switcher->mapToScene(QPointF(switcher->width() - 14, switcher->height() / 2)).toPoint();
+        tap(soundPoint, soundPoint);
+        QTRY_COMPARE(player->property("panel").toString(), QStringLiteral("audio"));
+
+        // tap the close button with slight finger drift past the drag threshold
+        QSignalSpy closing(player.get(), SIGNAL(closeRequested()));
+        QSignalSpy middleClicked(close, SIGNAL(middleClicked()));
+        QSignalSpy secondaryClicked(close, SIGNAL(secondaryClicked(QPointF)));
+        const QPoint closeStart = close->mapToScene(QPointF(10, close->height() / 2)).toPoint();
+        const QPoint closeEnd = close->mapToScene(QPointF(24, close->height() / 2)).toPoint();
+        tap(closeStart, closeEnd);
+        QCOMPARE(closing.count(), 1);
+        QCOMPARE(middleClicked.count(), 0);
+        QCOMPARE(secondaryClicked.count(), 0);
+    }
+
+    /// dragging a reorderable playlist with touch scrolls it instead of
+    /// activating mouse-only reordering, and pulling past an end stretches
+    /// contentItem while staying anchored at the bound
+    void touchScrollsReorderableSongListAndStretchesAtBounds()
+    {
+        Rig rig;
+        rig.settings.setPerformanceMode(false);
+        rig.settings.setReduceMotion(false);
+
+        QList<Song> songs;
+        for (int index = 0; index < 30; ++index) {
+            Song song;
+            song.uri = QStringLiteral("spotify:track:scroll%1").arg(index);
+            song.name = QStringLiteral("Track %1").arg(index);
+            song.artists = QStringLiteral("Artist");
+            song.albumName = QStringLiteral("Album");
+            song.durationMs = 180'000;
+            songs.append(song);
+        }
+        SongListModel model;
+        model.setSongs(songs);
+
+        const auto page = rig.show(QStringLiteral("SongListPage"));
+        QVERIFY(page);
+        page->setProperty("songs", QVariant::fromValue(&model));
+        page->setProperty("reorderable", true);
+        Rig::settle();
+        rig.render();
+
+        auto *dropMarker = page->findChild<QQuickItem *>(QStringLiteral("reorderDropMarker"));
+        auto *overscroll = page->findChild<QObject *>(QStringLiteral("overscrollStretch"));
+        QVERIFY(dropMarker && overscroll);
+        auto *stretchTransform = overscroll->property("stretchTransform").value<QObject *>();
+        QVERIFY(stretchTransform);
+
+        std::unique_ptr<QPointingDevice> touch(QTest::createTouchDevice(QInputDevice::DeviceType::TouchScreen));
+        const qreal startY = page->property("contentY").toReal();
+        // ViewRig drives an unshown QQuickRenderControl window with no automatic
+        // render loop, so polishItems() is needed each step to flush compressed
+        // TouchUpdate events the way a live frame tick would.
+        const auto flushTouchFrame = [&] {
+            if (rig.control) {
+                rig.control->polishItems();
+            }
+            QTest::qWait(16);
+        };
+
+        // drag upward with touch over the song rows: should scroll, not reorder
+        QTest::touchEvent(rig.window.get(), touch.get()).press(0, QPoint(400, 520));
+        flushTouchFrame();
+        for (int y = 480; y >= 220; y -= 60) {
+            QTest::touchEvent(rig.window.get(), touch.get()).move(0, QPoint(400, y));
+            flushTouchFrame();
+            QVERIFY(!dropMarker->isVisible());
+        }
+        QTest::touchEvent(rig.window.get(), touch.get()).release(0, QPoint(400, 220));
+        if (rig.control) {
+            rig.control->polishItems();
+        }
+        Rig::settle();
+        QVERIFY(page->property("contentY").toReal() > startY + 20.0);
+
+        // return to the top bound and pull downward past it: content stretches
+        QMetaObject::invokeMethod(page.get(), "cancelFlick");
+        const qreal topBound = page->property("originY").toReal() - page->property("topMargin").toReal();
+        page->setProperty("contentY", topBound);
+        Rig::settle();
+        QTest::touchEvent(rig.window.get(), touch.get()).press(0, QPoint(400, 220));
+        flushTouchFrame();
+        for (int y = 260; y <= 460; y += 50) {
+            QTest::touchEvent(rig.window.get(), touch.get()).move(0, QPoint(400, y));
+            flushTouchFrame();
+        }
+        QVERIFY(page->property("verticalOvershoot").toReal() < 0.0);
+        QVERIFY(stretchTransform->property("yScale").toReal() > 1.0);
+        QTest::touchEvent(rig.window.get(), touch.get()).release(0, QPoint(400, 460));
+        if (rig.control) {
+            rig.control->polishItems();
+        }
+        QTRY_COMPARE(page->property("verticalOvershoot").toReal(), 0.0);
+        QTRY_COMPARE(stretchTransform->property("yScale").toReal(), 1.0);
+    }
+
+    void queuePanelUpdatesInPlaceAndRevealsClearOnFocus()
+    {
+        Rig rig;
+        Song localA;
+        localA.uri = QUrl::fromLocalFile(QStringLiteral("/music/queue-a.flac")).toString();
+        localA.name = QStringLiteral("Track A");
+        localA.artists = QStringLiteral("Artist A");
+        localA.durationMs = 180'000;
+        Song localB;
+        localB.uri = QUrl::fromLocalFile(QStringLiteral("/music/queue-b.flac")).toString();
+        localB.name = QStringLiteral("Track B");
+        localB.artists = QStringLiteral("Artist B");
+        localB.durationMs = 180'000;
+        Song queued;
+        queued.uri = QUrl::fromLocalFile(QStringLiteral("/music/queue-extra.flac")).toString();
+        queued.name = QStringLiteral("Original Queued");
+        queued.artists = QStringLiteral("Artist Q");
+        queued.durationMs = 180'000;
+
+        rig.player.play(localA, {localA, localB});
+        rig.player.playLast(queued);
+
+        const auto panel = rig.show(QStringLiteral("QueuePanel"));
+        QVERIFY(panel);
+        Rig::settle();
+        rig.render();
+
+        auto *list = panel->findChild<QQuickItem *>(QString(), Qt::FindDirectChildrenOnly);
+        Q_UNUSED(list);
+        QQuickItem *listView = nullptr;
+        for (QQuickItem *child : panel->childItems()) {
+            if (child->metaObject()->inherits(&QQuickItem::staticMetaObject)
+                && child->property("model").value<QObject *>() == rig.player.queueEntries()) {
+                listView = child;
+                break;
+            }
+        }
+        QVERIFY(listView);
+
+        // in-place dataChanged updates the existing QueueRow delegate via model roles
+        QQuickItem *firstRow = nullptr;
+        QMetaObject::invokeMethod(listView, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, firstRow), Q_ARG(int, 0));
+        QVERIFY(firstRow);
+        QCOMPARE(firstRow->property("song").value<Song>().name, QStringLiteral("Original Queued"));
+        QCOMPARE(firstRow->property("inUserQueue").toBool(), true);
+
+        Song updated = queued;
+        updated.name = QStringLiteral("Renamed Queued");
+        rig.player.refreshSongDetails({updated});
+        Rig::settle();
+        QCOMPARE(firstRow->property("song").value<Song>().name, QStringLiteral("Renamed Queued"));
+
+        // Clear button stays in focus chain and reveals when focused via Tab without hover
+        QQuickItem *clearButton = nullptr;
+        for (QQuickItem *item : panel->findChildren<QQuickItem *>()) {
+            const auto *content = item->property("contentItem").value<QQuickItem *>();
+            if (content && content->property("text").toString() == QStringLiteral("Clear")) {
+                clearButton = item;
+                break;
+            }
+        }
+        QVERIFY(clearButton);
+        QQuickItem *clearWrap = clearButton->parentItem();
+        QVERIFY(clearWrap);
+        QVERIFY(clearWrap->isVisible());
+        QVERIFY(!clearWrap->property("shown").toBool());
+
+        clearButton->forceActiveFocus(Qt::TabFocusReason);
+        Rig::settle();
+        QVERIFY(clearWrap->property("shown").toBool());
+        QTRY_VERIFY(clearWrap->opacity() > 0.9);
+
+        // Now Playing QueueRow remains enabled for right-click menu while ImmersiveQueueRow stays disabled
+        QQuickItem *headerItem = listView->property("headerItem").value<QQuickItem *>();
+        QVERIFY(headerItem);
+        QQuickItem *nowPlayingRow = nullptr;
+        for (QQuickItem *item : headerItem->findChildren<QQuickItem *>()) {
+            if (item->property("current").toBool()) {
+                nowPlayingRow = item;
+                break;
+            }
+        }
+        QVERIFY(nowPlayingRow);
+        QVERIFY(nowPlayingRow->isEnabled());
+
+        const auto immersive = rig.show(QStringLiteral("ImmersiveQueue"));
+        QVERIFY(immersive);
+        Rig::settle();
+        QQuickItem *immersiveCurrent = nullptr;
+        for (QQuickItem *item : immersive->findChildren<QQuickItem *>()) {
+            if (item->property("current").toBool()) {
+                immersiveCurrent = item;
+                break;
+            }
+        }
+        QVERIFY(immersiveCurrent);
+        QVERIFY(!immersiveCurrent->isEnabled());
     }
 };
 

@@ -71,11 +71,12 @@ Item {
         leftMargin: 8
         rightMargin: 8
         // dragged past either end, it stretches and springs back
-        boundsBehavior: Flickable.DragAndOvershootBounds
         cacheBuffer: 1200
         // the fade hides lines scrolled past the edge, the clip keeps them
         // from taking clicks meant for the top bar
         clip: true
+
+        OverscrollStretch { target: list }
         // a step moves every line at once; each then springs from where it
         // was to its new place, the ones nearest the sung line first, so the
         // column arrives as a wave rather than a block
@@ -83,6 +84,9 @@ Item {
 
 
         layer.enabled: true
+        layer.textureSize: Qt.size(Math.ceil(width * (Settings.zoom > 0 ? Settings.zoom : 1) * (Screen.devicePixelRatio > 0 ? Screen.devicePixelRatio : 1)),
+                                   Math.ceil(height * (Settings.zoom > 0 ? Settings.zoom : 1) * (Screen.devicePixelRatio > 0 ? Screen.devicePixelRatio : 1)))
+        layer.smooth: true
         layer.effect: ShaderEffect {
             property variant source
             property real edge: 0.08

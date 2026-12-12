@@ -30,9 +30,10 @@ Flickable {
     topMargin: Appearance.sizes.topBarHeight
 
     contentHeight: Math.max(height, column.y + column.implicitHeight + 36)
-    boundsBehavior: Flickable.StopAtBounds
     ScrollBar.vertical: StyledScrollBar { topPadding: 3 + Appearance.sizes.topBarHeight }
     PageWheelHandler { page: root }
+
+    OverscrollStretch { target: root }
 
     component Step: Row {
         id: step

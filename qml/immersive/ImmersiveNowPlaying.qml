@@ -218,6 +218,9 @@ Item {
                 spacing: root.compactHorizontal ? 2 : 5
 
                 layer.enabled: true
+                layer.textureSize: Qt.size(Math.ceil(width * (Settings.zoom > 0 ? Settings.zoom : 1) * (Screen.devicePixelRatio > 0 ? Screen.devicePixelRatio : 1)),
+                                           Math.ceil(height * (Settings.zoom > 0 ? Settings.zoom : 1) * (Screen.devicePixelRatio > 0 ? Screen.devicePixelRatio : 1)))
+                layer.smooth: true
                 layer.effect: MultiEffect {
                     shadowEnabled: true
                     shadowColor: PlayerStyle.primary
@@ -284,7 +287,7 @@ Item {
                         iconColor: Qt.rgba(1, 1, 1, 0.62)
                         colBackgroundHover: Qt.rgba(1, 1, 1, 0.1)
                         tooltip: qsTr("More")
-                        onClicked: SongMenus.open(Player.currentSong, false)
+                        onClicked: SongMenus.openAt(Player.currentSong, false, more)
                         opacity: root.controlsOpacity
                         enabled: root.controlsOpacity > 0
                     }
@@ -356,6 +359,7 @@ Item {
                     enabled: Player.hasSong
                     tooltip: qsTr("Shuffle")
                     onClicked: Player.toggleShuffle()
+                    onSecondaryClicked: Player.reshuffle()
                 }
                 Control {
                     effect: TransportButton.NudgeLeft
