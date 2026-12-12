@@ -28,6 +28,11 @@ function(swiftify_test name)
     if(NOT SWIFTIFY_IS_LINUX OR NOT name STREQUAL "tst_views")
         set_tests_properties(${name} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
+    if(WIN32)
+        # CTest captures stderr through a pipe. Otherwise QtTest on Windows
+        # can send the only copy of the failure report to the debugger.
+        set_property(TEST ${name} APPEND PROPERTY ENVIRONMENT "QT_ASSUME_STDERR_HAS_CONSOLE=1")
+    endif()
 endfunction()
 
 swiftify_test(tst_settings)
@@ -58,10 +63,9 @@ target_link_libraries(tst_mainwindow PRIVATE swiftify_appplugin Qt6::GuiPrivate)
 if(WIN32)
     # D3D11 can render to textures without a desktop. The offscreen platform
     # has no native swap chain, so top-level windows use its software backend.
-    set_tests_properties(tst_views PROPERTIES ENVIRONMENT
-        "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=rhi;QSG_RHI_BACKEND=d3d11;QSG_RHI_PREFER_SOFTWARE_RENDERER=1")
-    set_tests_properties(tst_mainwindow PROPERTIES ENVIRONMENT
-        "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+    set_property(TEST tst_views APPEND PROPERTY ENVIRONMENT
+        "QT_QUICK_BACKEND=rhi" "QSG_RHI_BACKEND=d3d11" "QSG_RHI_PREFER_SOFTWARE_RENDERER=1")
+    set_property(TEST tst_mainwindow APPEND PROPERTY ENVIRONMENT "QT_QUICK_BACKEND=software")
     find_program(SWIFTIFY_POWERSHELL NAMES powershell pwsh)
     if(SWIFTIFY_POWERSHELL)
         add_test(NAME windows_build_script

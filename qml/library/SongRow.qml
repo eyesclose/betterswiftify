@@ -89,7 +89,7 @@ T.AbstractButton {
             // letting it go changed what decided to, a binding loop
             Loader {
                 id: cookieHolder
-                property bool showing: false
+                property bool showing
                 Binding on showing {
                     value: (cookieHolder.item as Item)?.visible ?? false
                     delayed: true
@@ -159,7 +159,7 @@ T.AbstractButton {
             // cookie is
             Loader {
                 id: meterHolder
-                property bool showing: false
+                property bool showing
                 Binding on showing {
                     value: (meterHolder.item as Item)?.visible ?? false
                     delayed: true

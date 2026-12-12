@@ -32,6 +32,7 @@ class MainWindowTest : public QObject {
 private slots:
     void initTestCase()
     {
+        swiftify::fonts::loadIconFont();
         swiftify::fonts::loadInterfaceFont();
         qputenv("QT_MAX_CACHED_GLYPH_SIZE", "512");
     }

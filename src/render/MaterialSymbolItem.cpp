@@ -104,11 +104,13 @@ const QList<quint32> &glyphsFor(const QString &name, int fill, int weight, qreal
     layout.createLine();
     layout.endLayout();
     const QList<QGlyphRun> runs = layout.glyphRuns();
-    QList<quint32> glyphs;
-    if (runs.size() == 1 && runs.first().rawFont().familyName() == fonts::iconFamily()) {
-        glyphs = runs.first().glyphIndexes();
+    if (runs.size() != 1 || runs.first().rawFont().familyName() != fonts::iconFamily()) {
+        // The bundled font may be registered after a fallback was drawn.
+        // A failed lookup must not lock this symbol into text rendering.
+        static const QList<quint32> missing;
+        return missing;
     }
-    return *shaped.insert(key, glyphs);
+    return *shaped.insert(key, runs.first().glyphIndexes());
 }
 
 /// a name drawn at a size, shared by every icon showing it so. its glyphs

@@ -61,6 +61,7 @@ Flickable {
         width: root.width
 
         CollectionHero {
+            id: collectionHeader
             width: root.width
             artworkUrl: root.artist.artworkUrl
             circular: true
@@ -70,8 +71,8 @@ Flickable {
 
             actions: [
                 TextButton {
-                    iconOnly: parent ? parent.compactActions : false
-                    compactSize: parent ? parent.actionSize : 48
+                    iconOnly: collectionHeader.compactActions
+                    compactSize: collectionHeader.actionSize
                     implicitHeight: iconOnly ? compactSize : 48
                     wavy: true
                     symbol: "play_arrow"

@@ -35,6 +35,8 @@ Item {
     property string facts
     property real titleSize: Appearance.fontSize.display
     property alias actions: actionSlot.data
+    readonly property bool compactActions: actionSlot.width < 130
+    readonly property real actionSize: Math.max(28, Math.min(48, (actionSlot.width - 30) / 4))
     property alias artwork: artworkSlot.data
     readonly property real sideArtworkSpace: width - 2 * Appearance.sizes.pageMargin - 24 - 220
     readonly property bool stacked: sideArtworkSpace < 160
@@ -204,8 +206,6 @@ Item {
             id: actionSlot
             objectName: "heroActions"
             width: parent.width
-            readonly property bool compactActions: width < 130
-            readonly property real actionSize: Math.max(28, Math.min(48, (width - 30) / 4))
             topPadding: 6
             spacing: 10
         }

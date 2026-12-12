@@ -552,7 +552,6 @@ private slots:
         QFETCH(QString, type);
         QFETCH(bool, populated);
         QFETCH(int, width);
-        fonts::loadIconFont();
         Rig rig;
         rig.settings.setPerformanceMode(true);
         rig.settings.setLanguage(qEnvironmentVariable("SWIFTIFY_SNAPSHOT_LANGUAGE", QStringLiteral("ru")));
@@ -654,7 +653,6 @@ private slots:
     {
         QFETCH(QSize, size);
         QFETCH(QString, language);
-        fonts::loadIconFont();
         Rig rig;
         rig.settings.setPerformanceMode(true);
         rig.settings.setLanguage(language);
@@ -825,7 +823,6 @@ private slots:
 
     void russianSleepTimerLabelsFitTheirSegments()
     {
-        fonts::loadIconFont();
         Rig rig;
         rig.window->setColor(QColor(QStringLiteral("#423d58")));
         rig.settings.setLanguage(QStringLiteral("ru"));
@@ -1202,6 +1199,7 @@ private slots:
     void initTestCase()
     {
         // the face the app draws in, as main() loads it
+        swiftify::fonts::loadIconFont();
         swiftify::fonts::loadInterfaceFont();
         // as main() sets it, before anything draws text
         qputenv("QT_MAX_CACHED_GLYPH_SIZE", "512");
@@ -1853,9 +1851,9 @@ private slots:
         Rig rig;
         QQmlComponent component(&rig.engine);
         component.setData("import QtQuick\nimport Swiftify\n"
-                          "CollectionHero { width: 480; kind: 'PLAYLIST'; title: 'Ddd'; facts: '10 songs'\n"
-                          "  actions: [TextButton { objectName: 'heroPlay'; text: 'Play'; symbol: 'play_arrow'; wavy: true; iconOnly: parent ? parent.compactActions : false },\n"
-                          "            TextButton { objectName: 'heroShuffle'; text: 'Shuffle'; symbol: 'shuffle'; wavy: true; iconOnly: parent ? parent.compactActions : false }] }",
+                          "CollectionHero { id: header; width: 480; kind: 'PLAYLIST'; title: 'Ddd'; facts: '10 songs'\n"
+                          "  actions: [TextButton { objectName: 'heroPlay'; text: 'Play'; symbol: 'play_arrow'; wavy: true; iconOnly: header.compactActions },\n"
+                          "            TextButton { objectName: 'heroShuffle'; text: 'Shuffle'; symbol: 'shuffle'; wavy: true; iconOnly: header.compactActions }] }",
                           QUrl());
         std::unique_ptr<QObject> object(component.create());
         QVERIFY2(object, qPrintable(component.errorString()));
@@ -2181,7 +2179,6 @@ private slots:
         if (!rig.gpu) {
             QSKIP("no gpu to draw with");
         }
-        swiftify::fonts::loadIconFont();
         rig.window->setColor(Qt::white);
         const auto draw = [&](const QString &item) {
             QQmlComponent component(&rig.engine);
@@ -2293,7 +2290,6 @@ private slots:
         if (!rig.gpu) {
             QSKIP("no gpu to draw with");
         }
-        swiftify::fonts::loadIconFont();
         rig.window->setColor(Qt::white);
         const auto draw = [&](const QString &item) {
             QQmlComponent component(&rig.engine);

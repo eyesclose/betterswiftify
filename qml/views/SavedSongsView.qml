@@ -32,6 +32,7 @@ SongListPage {
     emptyDescription: Library.savedSongs.count > 0 ? qsTr("Check the spelling or try a new search.") : qsTr("Save tracks from Search or a playlist.")
 
     hero: CollectionHero {
+        id: collectionHeader
         kind: "PLAYLIST"
         title: qsTr("Favourite Songs")
         facts: Format.joined([Format.songCount(Library.savedSongs.count), Format.totalDuration(Library.savedSongs.totalDurationMs)], "  •  ")
@@ -62,8 +63,8 @@ SongListPage {
 
         actions: [
             TextButton {
-                iconOnly: parent ? parent.compactActions : false
-                compactSize: parent ? parent.actionSize : 48
+                iconOnly: collectionHeader.compactActions
+                compactSize: collectionHeader.actionSize
                 implicitHeight: iconOnly ? compactSize : 48
                 wavy: true
                 symbol: "play_arrow"

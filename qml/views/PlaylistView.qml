@@ -64,6 +64,7 @@ Item {
         emptyDescription: Library.playlistSongs.count > 0 ? qsTr("Check the spelling or try a new search.") : qsTr("Add songs from Search using the More menu.")
 
         hero: CollectionHero {
+            id: collectionHeader
             artworkUrl: root.playlist.artworkUrl
             fallbackKey: root.playlist.id.length > 0 ? root.playlist.id : root.playlist.name
             kind: "PLAYLIST"
@@ -80,8 +81,8 @@ Item {
                     // a little wider than its words, and as wide as shuffle
                     // beside it, whose words are longer
                     width: iconOnly ? compactSize : Math.max(naturalWidth + 28, shuffleButton.naturalWidth)
-                    iconOnly: parent ? parent.compactActions : false
-                    compactSize: parent ? parent.actionSize : 48
+                    iconOnly: collectionHeader.compactActions
+                    compactSize: collectionHeader.actionSize
                     implicitHeight: iconOnly ? compactSize : 48
                     wavy: true
                     symbol: "play_arrow"
@@ -95,8 +96,8 @@ Item {
                     id: shuffleButton
                     objectName: "shuffleButton"
                     width: playButton.width
-                    iconOnly: parent ? parent.compactActions : false
-                    compactSize: parent ? parent.actionSize : 48
+                    iconOnly: collectionHeader.compactActions
+                    compactSize: collectionHeader.actionSize
                     implicitHeight: iconOnly ? compactSize : 48
                     wavy: true
                     symbol: "shuffle"

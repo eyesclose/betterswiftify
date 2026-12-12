@@ -44,6 +44,7 @@ SongListPage {
     emptyTitle: qsTranslate("PlaylistView", "No Songs")
 
     hero: CollectionHero {
+        id: collectionHeader
         artworkUrl: root.album.artworkUrl
         kind: "ALBUM"
         title: root.album.name
@@ -52,8 +53,8 @@ SongListPage {
 
         actions: [
             TextButton {
-                iconOnly: parent ? parent.compactActions : false
-                compactSize: parent ? parent.actionSize : 48
+                iconOnly: collectionHeader.compactActions
+                compactSize: collectionHeader.actionSize
                 implicitHeight: iconOnly ? compactSize : 48
                 wavy: true
                 symbol: "play_arrow"
