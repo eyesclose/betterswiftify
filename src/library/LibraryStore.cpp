@@ -138,6 +138,8 @@ LibraryStore::LibraryStore(SpotifySession *session, Settings *settings, ErrorCen
     }
     setSearchHistory(history);
 
+    // SongListModel also notifies when a same-length replacement changes the songs.
+    connect(m_savedSongs, &SongListModel::countChanged, this, &LibraryStore::refreshDisplayedSavedSongs);
     connect(m_savedSongs, &SongListModel::countChanged, this, &LibraryStore::savedSongTotalChanged);
     m_session->setInitialLibraryLoader([this] { return loadInitialLibrary(); });
     connect(m_session, &SpotifySession::loggedOut, this, &LibraryStore::reset);
@@ -555,18 +557,13 @@ void LibraryStore::showSearch()
 void LibraryStore::showSavedSongs()
 {
     cancelDetailLoads();
-    if (!m_savedSongsFilterQuery.isEmpty()) {
-        m_savedSongsFilterQuery.clear();
-        refreshDisplayedSavedSongs();
-        emit savedSongsFilterChanged();
-    }
+    setSavedSongsFilterQuery({});
     navigate({Page::Songs});
     if (!m_hasLoadedSavedSongs) {
         // what was loaded last time shows while the list is fetched again
         if (m_savedSongs->count() == 0) {
             if (const std::optional<QList<Song>> stored = m_songListCache.load(kSavedSongsCacheKey)) {
                 m_savedSongs->setSongs(*stored);
-                refreshDisplayedSavedSongs();
             }
         }
         detach(loadSavedSongs());
@@ -1094,7 +1091,6 @@ void LibraryStore::toggleSaved(const Song &song)
         m_savedUris.remove(song.uri);
         m_savedSongs->removeAll([&](const Song &item) { return item.uri == song.uri; });
     }
-    refreshDisplayedSavedSongs();
     adjustSavedSongTotal(shouldSave ? 1 : -1);
     ++m_savedRevision;
     emit savedChanged();
@@ -1118,7 +1114,6 @@ QCoro::Task<> LibraryStore::runToggleSaved(Song song, bool shouldSave, quint64 g
             updated.prepend(song);
             m_savedSongs->setSongs(updated);
         }
-        refreshDisplayedSavedSongs();
         adjustSavedSongTotal(shouldSave ? -1 : 1);
         ++m_savedRevision;
         emit savedChanged();
@@ -1281,7 +1276,6 @@ QCoro::Task<> LibraryStore::loadSavedSongs()
                 }
             }
             m_savedSongs->setSongs(merged);
-            refreshDisplayedSavedSongs();
             m_songListCache.save(kSavedSongsCacheKey, loaded);
             for (const Song &song : merged) {
                 m_savedUris.insert(song.uri);
@@ -1710,8 +1704,7 @@ void LibraryStore::reset()
     m_openedAlbums.clear();
     m_openedArtists.clear();
     m_savedSongs->clear();
-    m_displayedSavedSongs->clear();
-    m_savedSongsFilterQuery.clear();
+    setSavedSongsFilterQuery({});
     m_recentlyPlayed->clear();
     m_recommendedAlbums->setItems({});
     m_recommendedArtists->setItems({});

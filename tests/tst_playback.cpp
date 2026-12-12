@@ -185,8 +185,16 @@ private slots:
         }
     }
 
+    void switchingTheEngineParksTheSongAndPlayLoadsItAgainFromWhereItWas_data()
+    {
+        QTest::addColumn<bool>("paused");
+        QTest::newRow("playing") << false;
+        QTest::newRow("paused") << true;
+    }
+
     void switchingTheEngineParksTheSongAndPlayLoadsItAgainFromWhereItWas()
     {
+        QFETCH(bool, paused);
         Rig rig;
         const auto songs = makeQueue(2);
         rig.player.play(songs[0], songs);
@@ -194,6 +202,7 @@ private slots:
         rig.core.duration = 200000;
         rig.player.seek(42000);
         QVERIFY(rig.player.isPlaying());
+        if (paused) rig.player.pause();
 
         rig.player.engineSwitched();
         QVERIFY(!rig.player.isPlaying());

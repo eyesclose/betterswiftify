@@ -498,7 +498,9 @@ private slots:
         const auto track = rig.core.take(QStringLiteral("playTrack"));
         QVERIFY(track);
         track->succeed();
+        QTRY_VERIFY(player.isPlaying());
         rig.core.reset();
+        settle();
     }
 
     void aManualSongChoiceCancelsAnUnfinishedDjMix()
@@ -527,6 +529,7 @@ private slots:
         QCOMPARE(player.currentSong().uri, chosen.uri);
         QVERIFY(!mix.active());
         rig.core.reset();
+        settle();
     }
 
     void profileIncludesSubscriptionWithoutAssumingPremium()

@@ -27,6 +27,7 @@
 #include <QCoreApplication>
 #include <QElapsedTimer>
 #include <QLoggingCategory>
+#include <QPointer>
 #include <QQmlEngine>
 #include <QRandomGenerator>
 
@@ -759,6 +760,7 @@ void PlaybackController::startPlayback(const Song &song, bool recordHistory, boo
 QCoro::Task<> PlaybackController::runStartPlayback(Song song, CancelToken token, bool fromSearch, bool steppingBack,
                                                     quint32 crossfadeDurationMs, quint32 initialPositionMs)
 {
+    const QPointer<PlaybackController> self(this);
     QString failure;
     bool unavailable = false;
     bool audioKeyRefused = false;
@@ -867,6 +869,8 @@ QCoro::Task<> PlaybackController::runStartPlayback(Song song, CancelToken token,
         audioKeyRefused = error.kind() == SpotifyError::Kind::AudioKeyRefused;
     }
 
+    // Cancelling a pending core call can resume this coroutine after teardown.
+    if (!self) co_return;
     const bool withdrawn = cancelled || isCancelled(token) || !isCurrent(song);
     if (started.elapsed() >= 2'000) {
         qCInfo(lcPlayer) << "Slow playback request" << request << "total ms:" << started.elapsed()
@@ -967,9 +971,10 @@ void PlaybackController::resume()
 QCoro::Task<> PlaybackController::runResume(CancelToken token)
 {
     if (m_audioOutputNeedsRestart || m_core->audioOutputStalled()) {
+        const QPointer<PlaybackController> self(this);
         m_audioOutputNeedsRestart = true;
         co_await restartAudioOutput(token);
-        m_playbackRequest.finish(token);
+        if (self) m_playbackRequest.finish(token);
         co_return;
     }
     try {
@@ -1032,6 +1037,7 @@ void PlaybackController::prepareForSleep()
 
 QCoro::Task<> PlaybackController::restartAudioOutput(CancelToken token)
 {
+    const QPointer<PlaybackController> self(this);
     if (!m_currentSong) {
         m_audioOutputNeedsRestart = false;
         co_return;
@@ -1063,12 +1069,13 @@ QCoro::Task<> PlaybackController::restartAudioOutput(CancelToken token)
         syncMediaSession();
         co_return;
     } catch (const Cancelled &) {
-        silenceWithdrawnPlayback();
+        if (self) silenceWithdrawnPlayback();
         co_return;
     } catch (const SpotifyError &error) {
         failure = error.message();
     }
 
+    if (!self) co_return;
     if (isCancelled(token)) {
         silenceWithdrawnPlayback();
         co_return;
